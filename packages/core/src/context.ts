@@ -1,6 +1,7 @@
+import { metresBetween, type LocationState } from "@midna/protocol";
 import type { Goal } from "./planning.ts";
 import type { Store } from "./store.ts";
-import { DAY, HOUR, fmt } from "./time.ts";
+import { DAY, HOUR, MINUTE, fmt } from "./time.ts";
 
 /**
  * The working context: what midna holds in mind at the start of every
@@ -59,10 +60,61 @@ function goalTree(goals: Goal[], tz: string): string[] {
   return lines;
 }
 
-/** The working context's first section, given every turn: the time, and how midna is set up. */
+/** A fix older than this is called stale in the Now section. */
+const STALE_FIX_MS = 6 * HOUR;
+
+/** How long ago, to the minute: "just now", "6 min ago", "2 h 5 min ago", "3 days ago". */
+function ago(ms: number): string {
+  const m = Math.floor(Math.max(0, ms) / MINUTE);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min ago` : `${m / 60} h ago`;
+  return `${Math.floor(m / (24 * 60))} days ago`;
+}
+
+/** A moment, as short as it can be from `now`: "14:02" today, "Sat 22:10" this week, else the date. */
+function shortWhen(ms: number, now: number, tz: string): string {
+  const at = fmt(ms, tz);
+  if (at.slice(0, 10) === fmt(now, tz).slice(0, 10)) return at.slice(-5);
+  return now - ms < 6 * DAY ? at.slice(11) : at.slice(0, 10);
+}
+
+const metres = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`);
+
+/**
+ * Where the user is, in one short line, from the phone's latest fix as kept
+ * (no asking the phone): the saved place they're in and since when, or the
+ * nearest one and how far, and always how old the fix is. location_now has
+ * the rest.
+ */
+export function whereLine(s: LocationState, now: number, tz: string): string {
+  const l = s.latest;
+  if (!l) return "location: no fix from the phone yet";
+  const age = ago(now - l.at);
+  const where = s.place
+    ? `at ${s.place.name}${s.since ? ` since ${shortWhen(s.since, now, tz)}` : ""}`
+    : l.source === "leave" && l.place_name
+      ? `just left ${l.place_name}`
+      : (() => {
+          const nearest = s.places.map((x) => ({ x, d: metresBetween(x, l) })).sort((a, b) => a.d - b.d)[0];
+          return nearest ? `not at a saved place, ${metres(nearest.d)} from ${nearest.x.name}` : "not at a saved place";
+        })();
+  if (now - l.at > STALE_FIX_MS) return `location: stale, last fix ${age} (${where.replace(/^at /, "was at ")})`;
+  return `location: ${where} · fix ${age}`;
+}
+
+/**
+ * The working context's first section, given every turn: the time, how midna
+ * is set up, and where the user is. It changes every turn (the clock, the
+ * fix's age), so it is never diffed: every prompt carries it whole.
+ */
 export function renderNow(store: Store, now = Date.now()): string {
   const s = store.settings();
-  return `## Now\n${fmt(now, s.timezone)} (${s.timezone}) · mode: ${s.mode} · model: ${s.model}` + (s.quietHours ? ` · quiet hours ${s.quietHours.start}–${s.quietHours.end}` : "");
+  return (
+    `## Now\n${fmt(now, s.timezone)} (${s.timezone}) · mode: ${s.mode} · model: ${s.model}` +
+    (s.quietHours ? ` · quiet hours ${s.quietHours.start}–${s.quietHours.end}` : "") +
+    `\n${whereLine(store.location.state(), now, s.timezone)}`
+  );
 }
 
 /** The rest of the working context, section by section, always the same sections in the same order. */

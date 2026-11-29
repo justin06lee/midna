@@ -40,6 +40,20 @@ Migration 14 (sources `precise` and `requested`: migration 16): `location_points
 - Where places overlap, the smallest one around the fix is the one he's in.
 - The phone learns of a change midna made the next time it reports (every report's answer carries the places) or the app is opened.
 
+## In every prompt
+
+The state's Now section, which every turn's prompt ends with, has a line under the clock saying where Justin is, read from the latest fix midna keeps (no push to the phone): the place he's in and since when, else the nearest place and how far, and always how old the fix is. Past 6 hours it's called stale. There is no reverse geocoding, so a fix away from every saved place gets no area name. `location_now` has the rest (coordinates, map link, accuracy, `fresh`).
+
+```
+location: at Home since 14:02 · fix 6 min ago
+location: not at a saved place, 1.2 km from Office · fix 2 min ago
+location: just left Home · fix 1 min ago
+location: stale, last fix 9 h ago (was at Home since 22:10)
+location: no fix from the phone yet
+```
+
+Now is never diffed: the clock and the fix's age change every turn, so every prompt carries it whole, and a session carrying on gets only the other sections that changed.
+
 ## midna's tools
 
 - `location_now`: the latest fix, the saved place it's in and since when (or the nearest place and how far), how old the fix is, and a maps link. An old fix usually means he hasn't moved. `fresh: true` sends the silent push and waits up to 20 s for a fix that arrives after it (`receivedSince`); otherwise it gives the last fix with `fresh: false` and a note on why.

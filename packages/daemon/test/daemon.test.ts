@@ -210,6 +210,8 @@ describe("midnad", () => {
     // The resumed session hears the clock and what changed, not what it already holds.
     expect(b.prompt).toMatch(/\[midna\] The current state: the sections that changed since your last turn in this session\.[^]*## Now\n[^]*## Open tasks\n[^]*Renew the passport/);
     expect(b.prompt).not.toContain("## The user's objectives");
+    // Now carries where the user is every turn, here before the phone has sent anything.
+    expect(b.prompt).toMatch(/## Now\n[^\n]+\nlocation: no fix from the phone yet\n/);
     // A wakeup starts a fresh session on the same system prompt, and hears all of it.
     daemon.store.schedule.add({ dueAt: Date.now(), reason: "check the passport form", tz: "UTC" });
     const w = await until("wakeup turn", () => runs.slice(from + 2).find((r) => r.prompt.includes("check the passport form")));

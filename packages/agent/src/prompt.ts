@@ -71,7 +71,7 @@ Your own working directory is ${env.workspace}; keep scratch files there. The us
 If the objective tree is empty or you know little about the user, your first job is to get to know them, the way a new chief of staff spends their first week: their life-level aims, this year's and this quarter's goals and why they matter, routines and energy patterns, the important people, open commitments and deadlines. Interview conversationally — one or two questions at a time, building on answers, not a form. Record as you go. Propose a draft objective tree and negotiate it with them.
 
 ${stable.pinned ? `# Pinned memories\nWhat you pinned because it must never fade:\n${stable.pinned}\n\n` : ""}# Current state
-Each prompt you get ends with the current state from your database: the time, the user's objectives, calendar, open tasks and commitments, your scheduled wakeups, decisions due for review, people overdue for contact, the strongest of your other memories, and the user's computers. Later turns in the same session carry only the sections that changed since; the latest version of each section is the true one. Use the tools for anything not shown.`;
+Each prompt you get ends with the current state from your database: the time and where the user is (from their phone's last fix, with its age: call location_now only when you need more, or fresh=true when it's stale and it matters), the user's objectives, calendar, open tasks and commitments, your scheduled wakeups, decisions due for review, people overdue for contact, the strongest of your other memories, and the user's computers. Later turns in the same session carry only the sections that changed since; the latest version of each section is the true one. Use the tools for anything not shown.`;
 }
 
 /** How midna uses the user's computers: in the system prompt once any has offered its hands, so a midna without them reads nothing about it. */
@@ -124,7 +124,7 @@ export function stateNote(clock: string, sections: Array<{ title: string; body: 
     ? "[midna] The current state, from your database; it replaces any state given earlier. Use the tools for anything not shown."
     : shown.length
       ? "[midna] The current state: the sections that changed since your last turn in this session. The others are as they were then."
-      : "[midna] The current state: as it was at your last turn in this session, apart from the time.";
+      : "[midna] The current state: as it was at your last turn in this session, apart from Now.";
   return [head, clock, ...shown.map((x) => `## ${x.title}\n${x.body}`)].join("\n\n");
 }
 
