@@ -342,8 +342,8 @@ export class HandsHub implements HandsHandle {
       return refuse("permission", `${name} can't use ${capability} until the user grants the midna app ${names} there (System Settings → Privacy & Security)`);
     }
     // 5. The policy and mode gate, which may wait for a person.
-    const gate = decide(offer, settings.mode, op, this.policy);
-    if (gate === "refuse") return refuse("off", `${name} doesn't allow ${capability}`);
+    const gate = req.system ? (offer === "on" ? "run" : "refuse") : decide(offer, settings.mode, op, this.policy);
+    if (gate === "refuse") return refuse("off", req.system ? `${name} has ${capability} on Ask: midna's delivery needs it On, in the midna app there` : `${name} doesn't allow ${capability}`);
     let approval: HandsCommand["approval"];
     let approvalId: string | null = null;
     if (gate === "approve") {

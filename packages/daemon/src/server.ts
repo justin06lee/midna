@@ -52,6 +52,7 @@ import {
 } from "@midna/protocol";
 import { answerIn } from "./approvals.ts";
 import type { HandsHub } from "./hands.ts";
+import type { ImsgBridge } from "./imsg.ts";
 import { answer as permissionAnswer, type PermissionDesk } from "./permissions.ts";
 import type { PushSender } from "./push.ts";
 import { Vault, VaultError } from "./vault.ts";
@@ -78,6 +79,8 @@ export interface ServerDeps {
   workspace: string;
   /** Push notifications to the iPhone app. */
   push?: PushSender;
+  /** iMessage delivery, and the /mode command. */
+  imsg?: ImsgBridge;
   /** Where programs the user runs ask midna's permission. */
   permissions?: PermissionDesk;
   /** The vault (ghostly's Vaultwarden on this host), or why there is none. */
@@ -231,6 +234,8 @@ export function createApp(deps: ServerDeps): Hono<Env> {
       alerts: s.alerts,
       push: { configured: deps.push?.configured ?? false, phones: deps.push?.phones() ?? 0 },
       ledger: ledgerHere,
+      delivery: s.delivery,
+      imsg: { configured: deps.imsg?.configured ?? false, online: deps.imsg?.online() ?? false },
     };
   };
 
@@ -250,7 +255,10 @@ export function createApp(deps: ServerDeps): Hono<Env> {
         return c.json({ error: `unknown timezone "${patch.data.timezone}"` }, 400);
       }
     }
+    if (patch.data.delivery === "imsg" && !deps.imsg?.configured) return c.json({ error: "iMessage isn't set up on this midna: config.json needs an imsg section (docs/imsg.md)" }, 400);
+    const delivery = store.settings().delivery;
     store.updateSettings(patch.data);
+    if (patch.data.delivery && patch.data.delivery !== delivery) deps.imsg?.confirm(patch.data.delivery);
     console.log(`[midna] settings changed by ${c.get("device").name}: ${JSON.stringify(patch.data)}`);
     deps.onSettingsChanged(patch.data);
     return c.json(status());
@@ -308,6 +316,9 @@ export function createApp(deps: ServerDeps): Hono<Env> {
   app.post("/v1/messages", async (c) => {
     const msg = SendMessage.safeParse(await c.req.json().catch(() => null));
     if (!msg.success) return c.json({ error: msg.error.message }, 400);
+    // "/mode imsg", "/mode app": how midna reaches the user, switched from any client.
+    const switched = msg.data.attachments?.length ? null : deps.imsg?.command(msg.data.text, msg.data.client);
+    if (switched) return c.json<MessageReceipt>(switched, 202);
     // A reply to an approval's question that answers it ("Allow", a tapped button) is that answer, not a message for midna.
     if (msg.data.replyTo !== undefined && store.hands.approvalAsked(msg.data.replyTo) && !msg.data.attachments?.length) {
       const refused = fromHost(c);

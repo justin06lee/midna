@@ -93,6 +93,8 @@ A message you send while midna is working doesn't stop it: it reaches the turn i
 
 **Telegram for alerts only.** Set `"mode": "alerts"` on the bridge in `config.json` (`"bridges": { "telegram": { …, "mode": "alerts" } }`) and reload the bridges (`POST /v1/bridges/reload`, or restart midna). Telegram then gets reminders, what midna sends on its own (`message_user`, `ask_user` with their buttons) and anything urgent or normal; replies to your chat and anything `fyi` stay in the app. What you write there still reaches midna, and once a local day (midna's timezone) the bot answers "I'm on the midna app now. Telegram is for alerts only." Tapping a button still answers. The default, `"full"`, is everything; any other value is treated as `"full"` and logged.
 
+**By iMessage:** midna can reach you by iMessage instead of through its apps, from a Mac signed into Messages with midna's own Apple ID, through that Mac's midna app. Type `/mode imsg` in any chat (or `midna delivery imsg`) and reminders, questions (numbered: reply `1`, `2`, …), notifications, files and replies come as texts. What you text back is your chat message, "via imsg". `/mode app` switches back. Only delivery changes. A text that fails to send comes through the app instead. Setup, including which app needs Full Disk Access: [docs/imsg.md](docs/imsg.md).
+
 **Another terminal:** run `midna pair` on the host, then `midna connect <url> <code>` on the other machine. Every device pairs with its own revocable token, even on a private mesh.
 
 ## How it fits together

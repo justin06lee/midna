@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir, networkInterfaces, platform } from "node:os";
+import type { ImsgConfig } from "./imsg.ts";
 import type { ApnsConfig } from "./push.ts";
 import type { VaultConfig } from "./vault.ts";
 import { join } from "node:path";
@@ -41,6 +42,8 @@ export interface DaemonConfig {
   push?: { apns?: ApnsConfig };
   /** The vault (ghostly's Vaultwarden): only what differs from ghostly's own install on this host. */
   vault?: VaultConfig;
+  /** iMessage delivery through a Mac signed into Messages (docs/imsg.md); off without it. */
+  imsg?: ImsgConfig;
 }
 
 const DEFAULTS: DaemonConfig = { host: "127.0.0.1", port: DEFAULT_PORT, listen: [], bridges: {} };

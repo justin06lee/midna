@@ -9,3 +9,24 @@ export { VERSION } from "./version.ts";
 export { Vault, VaultError, vaultSettings, findBw, findByTitle, type VaultSettings, type VaultConfig } from "./vault.ts";
 export { hostSettings, updateHostSettings } from "./host.ts";
 export { installedBrains, checkModel, checkBrainLive, accountEmails, type BrainCheck } from "@midna/agent";
+export {
+  ImsgBridge,
+  loadImsg,
+  normalizeHandle,
+  wantsImsg,
+  renderImsg,
+  matchCard,
+  parseModeCommand,
+  sendScript,
+  rowsSql,
+  filesSql,
+  watchCommand,
+  queryCommand,
+  parseRows,
+  decodeAttributedBody,
+  appleDate,
+  HEAD_SQL,
+  CARD_HINT,
+  type ImsgConfig,
+  type ImsgInbound,
+} from "./imsg.ts";

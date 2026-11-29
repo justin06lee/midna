@@ -3,7 +3,7 @@ import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "@midna/core";
-import { isAlert, plainText, type Alarm, type Delivery, type FocusRules, type OutboxItem, type PushRegistration, type PushState } from "@midna/protocol";
+import { IMSG_CLIENT, isAlert, plainText, type Alarm, type Delivery, type FocusRules, type OutboxItem, type PushRegistration, type PushState } from "@midna/protocol";
 
 /**
  * Push notifications to the iPhone app, through Apple's push service (APNs)
@@ -78,7 +78,10 @@ export const PHONE_CLIENT = "mobile";
  */
 export function wantsPush(item: Pick<OutboxItem, "kind" | "priority" | "conversationId">, lastUserClient: (conversationId: string) => string | null): boolean {
   if (isAlert(item)) return true;
-  return item.kind === "message" && item.priority !== "fyi" && item.conversationId !== null && lastUserClient(item.conversationId) === PHONE_CLIENT;
+  if (item.kind !== "message" || item.priority === "fyi" || item.conversationId === null) return false;
+  // A reply to what came by iMessage while delivery is the app's goes to the phone too: nothing else tells them.
+  const from = lastUserClient(item.conversationId);
+  return from === PHONE_CLIENT || from === IMSG_CLIENT;
 }
 
 /**
@@ -223,9 +226,13 @@ export class PushSender {
     return new Set(this.store.push.tokens().map((t) => t.device_id)).size;
   }
 
-  /** A released outbox item: push it if the phones want it (wantsPush) and the alerts setting wants pushes. */
-  onOutbox(item: OutboxItem): void {
-    if (this.store.settings().alerts === "telegram" || !wantsPush(item, (c) => this.store.log.lastUserClient(c))) return;
+  /**
+   * A released outbox item: push it if the phones want it (wantsPush) and the
+   * alerts setting wants pushes. `fallback`: iMessage couldn't carry it, so
+   * the phone gets it whatever wantsPush says.
+   */
+  onOutbox(item: OutboxItem, fallback = false): void {
+    if (this.store.settings().alerts === "telegram" || !(fallback || wantsPush(item, (c) => this.store.log.lastUserClient(c)))) return;
     const tokens = this.store.push.tokens();
     if (!this.apns || !tokens.length) {
       this.store.push.record(item.id, "none", this.apns ? "no phone registered" : "no APNs key");

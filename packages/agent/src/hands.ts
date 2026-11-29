@@ -23,6 +23,12 @@ export interface HandsRequest {
   episodeId: number | null;
   /** The tool call was cancelled: cancel the command too. */
   signal?: AbortSignal;
+  /**
+   * midna's own plumbing (iMessage delivery), not the brain acting: it runs
+   * only where the capability is On, in either permission mode, and never
+   * waits for a person's yes.
+   */
+  system?: boolean;
 }
 
 export type HandsOutcome =
