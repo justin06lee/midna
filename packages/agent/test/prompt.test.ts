@@ -29,7 +29,7 @@ describe("stateNote", () => {
       `[midna] The current state: the sections that changed since your last turn in this session. The others are as they were then.\n\n${clock}\n\n## Open tasks\n(none now)\n\n## The user's computers\n- MacBook Air: online; screen`,
     );
     expect(stateNote(clock, sections, new Map(sections.map((x) => [x.title, x.body])))).toBe(
-      `[midna] The current state: as it was at your last turn in this session, apart from the time.\n\n${clock}`,
+      `[midna] The current state: as it was at your last turn in this session, apart from Now.\n\n${clock}`,
     );
   });
 });

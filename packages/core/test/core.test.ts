@@ -4,7 +4,7 @@ import { MAX_ATTACHMENT_BYTES } from "@midna/protocol";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ARCHIVE_BELOW, DAY, HOUR, Store, afterQuietHours, contextSections, fmt, logTail, nearlySame, parseWhen, pinnedFacts, renderContext, strength } from "../src/index.ts";
+import { ARCHIVE_BELOW, DAY, HOUR, Store, afterQuietHours, contextSections, fmt, logTail, nearlySame, parseWhen, pinnedFacts, renderContext, renderNow, strength } from "../src/index.ts";
 import { MIGRATIONS } from "../src/db.ts";
 
 const TZ = "America/Los_Angeles";
@@ -696,6 +696,29 @@ describe("location", () => {
     s.location.report(device.id, [fix(HOME, 6_000, "leave", home.id)]);
     expect(s.location.state()).toMatchObject({ place: null, since: null });
     expect(s.location.history(0, 10_000).map((p) => p.place_name)).toEqual(["Home", null, "Home", "Home", "Home", "Home"]);
+    s.close();
+  });
+
+  test("the Now section says where the user is from the last fix, without asking the phone", () => {
+    const s = fresh();
+    s.updateSettings({ timezone: "UTC" });
+    const where = (now: number) => renderNow(s, now).split("\n")[2];
+    const t0 = Date.UTC(2026, 10, 29, 14, 2);
+    expect(where(t0)).toBe("location: no fix from the phone yet");
+    const { device } = s.devices.create("iPhone", "mobile");
+    s.location.report(device.id, [fix({ lat: 37.4, lon: -122.1 }, t0 - 5 * 60_000)]);
+    expect(where(t0)).toBe("location: not at a saved place · fix 5 min ago");
+    const home = s.location.savePlace({ name: "Home", ...HOME });
+    expect(where(t0)).toMatch(/^location: not at a saved place, 9\.\d km from Home · fix 5 min ago$/);
+    s.location.report(device.id, [fix(HOME, t0, "arrive", home.id), fix(HOME, t0 + 30 * 60_000, "app")]);
+    expect(where(t0 + 36 * 60_000)).toBe("location: at Home since 14:02 · fix 6 min ago");
+    // The first line is as before; the fix's age changes every turn, which is fine: Now is never diffed.
+    expect(renderNow(s, t0 + 36 * 60_000).split("\n").slice(0, 2)).toEqual(["## Now", expect.stringMatching(/^2026-11-29 Sun 14:38 \(UTC\) · mode: /)]);
+    // Seven hours on, the fix is stale; a day on, "since" names the day.
+    expect(where(t0 + 7.5 * 3_600_000)).toBe("location: stale, last fix 7 h ago (was at Home since 14:02)");
+    expect(where(t0 + 26 * 3_600_000)).toBe("location: stale, last fix 25 h 30 min ago (was at Home since Sun 14:02)");
+    s.location.report(device.id, [fix(HOME, t0 + 40 * 60_000, "leave", home.id)]);
+    expect(where(t0 + 41 * 60_000)).toBe("location: just left Home · fix 1 min ago");
     s.close();
   });
 

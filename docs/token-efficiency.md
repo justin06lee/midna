@@ -102,7 +102,7 @@ So a WebSocket bridge would duplicate idle and blocked, and would put a key that
 ### 5. A cache-stable prompt (built after the 0.11.0 tag)
 
 - **The system prompt is byte for byte the same every turn:** who midna is, its rules, the environment, the hands guide once any computer offers its hands, and the pinned facts (they never fade or reorder). A daemon test holds it to that across turns whose state changes.
-- **The state ends each turn's prompt instead:** the clock, then the working context's sections (objectives, calendar, tasks, commitments, wakeups, decisions due, people to reconnect with, the strongest unpinned memories, the user's computers).
+- **The state ends each turn's prompt instead:** the clock (with where the user is, from the phone's last fix), then the working context's sections (objectives, calendar, tasks, commitments, wakeups, decisions due, people to reconnect with, the strongest unpinned memories, the user's computers).
   - A new session gets every section with something in it.
   - A session carrying on gets only the sections that changed since its last finished turn, so its transcript doesn't fill with copies. What each session last saw is kept in memory; after a restart, a session gets the whole state again.
 - **Found while measuring:** Claude Code keeps a resumed session's first system prompt and drops the one passed with later turns. Every request in a resumed session carries the same system prompt hash.
