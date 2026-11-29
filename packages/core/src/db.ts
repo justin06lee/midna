@@ -569,6 +569,18 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX focus_lifts_at ON focus_lifts(at);
   `,
+  // iMessage delivery: what each outbox item became by iMessage — sent, or
+  // failed and handed to the app — and the options a question went with, so
+  // a reply of "2" answers it.
+  `
+  CREATE TABLE imsg_sends (
+    outbox_id INTEGER PRIMARY KEY REFERENCES outbox(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK (state IN ('sent','failed')),
+    error TEXT,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX imsg_sends_at ON imsg_sends(at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

@@ -10,6 +10,7 @@ import { PermissionDesk } from "./permissions.ts";
 import { PushSender, loadApns, type ApnsTransport } from "./push.ts";
 import { ensureHome, isWildcard, listenAddresses, loadConfig, midnaHome, saveConfig, writePrivate } from "./config.ts";
 import { HandsHub } from "./hands.ts";
+import { ImsgBridge, loadImsg } from "./imsg.ts";
 import { JobRunner } from "./jobs.ts";
 import { createApp } from "./server.ts";
 import { tailnetHttps } from "./tailnet.ts";
@@ -44,6 +45,8 @@ export interface DaemonOptions {
   jobs?: { launcher?: "systemd" | "setsid"; pollMs?: number; claudeBin?: string | null; codexBin?: string | null };
   /** Stands in for Apple's push service in tests. */
   apnsTransport?: ApnsTransport;
+  /** How long one wait on the Mac's chat.db lasts, in seconds; tests make it short. */
+  imsgWaitS?: number;
   /** Try the brain once at startup (a tiny real turn). Off by default when a brain is injected. */
   checkBrainOnStart?: boolean;
   /**
@@ -74,6 +77,7 @@ export interface RunningDaemon {
   assistant: Assistant;
   hands: HandsHub;
   jobs: JobRunner;
+  imsg: ImsgBridge;
   stop(): Promise<void>;
 }
 
@@ -168,13 +172,27 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   // Alerts go to each registered phone as they are released, beside the event stream.
   const push = new PushSender({ store, apns: loadApns(config.push?.apns, home), ...(opts.apnsTransport ? { transport: opts.apnsTransport } : {}) });
-  const unpush = store.bus.on((e) => e.type === "outbox" && push.onOutbox(e.item));
+  // …or, while delivery is iMessage, by iMessage, with the push as its fallback.
+  const imsg = new ImsgBridge({
+    store,
+    hands,
+    config: loadImsg(config.imsg),
+    ...(opts.imsgWaitS !== undefined ? { waitS: opts.imsgWaitS } : {}),
+    inlets: {
+      receive: (m) => assistant.receive(m),
+      approve: (m) => hands.approvals.reply(m, { name: "iMessage" }),
+      isApproval: (id) => !!store.hands.approvalAsked(id),
+      app: (item, fallback) => push.onOutbox(item, fallback),
+    },
+  });
+  const unpush = store.bus.on((e) => e.type === "outbox" && imsg.onOutbox(e.item));
 
   const bridges = new Bridges({ MIDNA_URL: base });
   const found = opts.vault !== undefined ? (opts.vault ?? { missing: "there's no vault here" }) : vaultSettings(home, config.vault);
   const vault = "missing" in found ? null : new Vault(found);
   const app = createApp({
     push,
+    imsg,
     permissions,
     store,
     assistant,
@@ -279,6 +297,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   tick();
 
   bridges.sync(config.bridges);
+  imsg.start();
 
   const s = store.settings();
   console.log(`midna ${VERSION} — listening on ${base}`);
@@ -292,6 +311,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     console.error(`[midna] gave up on wakeup(s) ${recovered.gaveUp.map((id) => `#${id}`).join(", ")}: restarts cut their turn short too often`);
   if (stillRunning) console.log(`  jobs      ${stillRunning} still running`);
   if (push.configured) console.log(`  push      ${s.alerts === "telegram" ? "off (alerts go to Telegram)" : `${push.phones()} phone(s), alerts: ${s.alerts}`}`);
+  if (imsg.configured) console.log(`  imsg      through ${imsg.config!.device}, to ${imsg.config!.to}; delivery: ${s.delivery}`);
   if (Object.keys(config.bridges).length) console.log(`  bridges   ${Object.entries(config.bridges).filter(([, b]) => b.enabled).map(([n]) => n).join(", ") || "none enabled"}`);
 
   return {
@@ -300,6 +320,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     assistant,
     hands,
     jobs,
+    imsg,
     async stop() {
       clearInterval(timer);
       // The jobs themselves keep running: the next start picks them up.
@@ -308,6 +329,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       for (const s of extra.values()) s.stop(true);
       bridges.stopAll();
       unpush();
+      await imsg.stop();
       push.close();
       permissions.close();
       hands.shutdown();

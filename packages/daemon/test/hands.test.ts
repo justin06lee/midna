@@ -415,6 +415,26 @@ describe("device hands", () => {
     expect((await host.deviceCommands(air.id, 5)).find((r) => r.id === cmd.id)).toMatchObject({ outcome: "cancelled" });
   });
 
+  test("midna's own delivery (system) runs where a capability is On, in ask mode too, and never asks", async () => {
+    air.answer = (c) => ({ id: c.id, ok: true, data: { exit: 0, stdout: "", stderr: "", truncated: false }, ms: 1 });
+    const state = (u: Omit<Parameters<MidnaClient["handsState"]>[0], "session">) => air.client.handsState({ session: air.welcome.session, ...u });
+    await state({ offers: { screen: "on", open: "on", notify: "on", shell: "on" }, permissions: { ...HELLO.permissions } });
+    await host.updateSettings({ mode: "ask" });
+    let asked = 0;
+    air.onApproval = () => (asked++, "deny");
+    const r = await daemon.hands.run({ device: air.id, op: "shell", args: { command: "true" }, episodeId: null, system: true });
+    expect(r.ok).toBe(true);
+    expect((await host.deviceCommands(air.id, 1))[0]).toMatchObject({ op: "shell", decision: "allowed", decidedBy: "policy" });
+    // On Ask on the device: refused, not asked — delivery can't wait on a person.
+    await state({ offers: { screen: "on", open: "on", notify: "on", shell: "ask" } });
+    const refused = await daemon.hands.run({ device: air.id, op: "shell", args: { command: "true" }, episodeId: null, system: true });
+    expect(refused).toMatchObject({ ok: false, code: "off" });
+    expect(asked).toBe(0);
+    air.onApproval = () => null;
+    await host.updateSettings({ mode: "autonomous" });
+    await state({ offers: { screen: "on", open: "on", notify: "on" } });
+  });
+
   test("ask mode, the toggles, both pauses, the lock and permissions decide before anything is sent", async () => {
     air.answer = (c) => ({ id: c.id, ok: true, data: {}, ms: 1 });
     const sent = () => air.commands.length;

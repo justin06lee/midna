@@ -112,6 +112,16 @@ export const AlertChannel = z.enum(["telegram", "both", "push"]);
 export type AlertChannel = z.infer<typeof AlertChannel>;
 
 /**
+ * How midna reaches the user: through its apps ("app": the stream, and a push
+ * to the phone), or by iMessage from a Mac signed into Messages ("imsg").
+ * Only delivery changes; what midna can do stays the same. After 0.13.12.
+ */
+export const DeliveryMode = z.enum(["app", "imsg"]);
+export type DeliveryMode = z.infer<typeof DeliveryMode>;
+/** The client name of what the user says by iMessage: their messages are "via imsg". */
+export const IMSG_CLIENT = "imsg";
+
+/**
  * Which Claude account Claude Code runs as: "work", Claude Code's own config
  * (~/.claude), or "personal" (CLAUDE_CONFIG_DIR=~/.claude-personal). After 0.13.2.
  */
@@ -461,6 +471,10 @@ export interface Status {
   push?: { configured: boolean; phones: number };
   /** Whether the host keeps the user's ledger (King of Greed), which GET /v1/ledger reads. After 0.13.10. */
   ledger?: boolean;
+  /** How midna reaches the user. After 0.13.12. */
+  delivery?: DeliveryMode;
+  /** iMessage: whether config.json sets it up, and whether the Mac that sends it is online now. After 0.13.12. */
+  imsg?: { configured: boolean; online: boolean };
 }
 
 /** What started a turn: a chat, or a wakeup — midna's own follow-up, an event from another program, a job's end, a ritual. */
@@ -505,6 +519,8 @@ export const SettingsPatch = z.object({
   hands: z.enum(["on", "paused"]).optional(),
   /** Where alerts go: Telegram, push and Telegram, or push with Telegram as its fallback. */
   alerts: AlertChannel.optional(),
+  /** How midna reaches the user: its apps, or iMessage ("imsg" needs config.json's imsg). */
+  delivery: DeliveryMode.optional(),
 });
 export type SettingsPatch = z.infer<typeof SettingsPatch>;
 

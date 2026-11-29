@@ -49,6 +49,8 @@ const HELP = `midna ${VERSION} — a proactive personal assistant
   midna alerts [telegram|both|push]
                                   where reminders, questions and notifications go:
                                   push to the phone, Telegram, or both (push falls back to Telegram)
+  midna delivery [app|imsg]       how midna reaches you: its apps, or iMessage (docs/imsg.md);
+                                  "/mode app" and "/mode imsg" in any chat do the same
   midna pair                      a one-time code for adding another device
   midna connect <url> <code>      point this machine's CLI at a midna elsewhere
   midna devices                   machines midna could live on (this one, makima, Tailscale)
@@ -219,6 +221,13 @@ function alertsLine(s: Status): string {
   const phones = s.push?.phones ?? 0;
   const push = !s.push?.configured ? "push not set up (no APNs key)" : `${phones} phone${phones === 1 ? "" : "s"} for push`;
   return `alerts    ${s.alerts === "push" ? "push, Telegram when a push fails" : s.alerts === "both" ? "push and Telegram" : "Telegram"} · ${push}`;
+}
+
+/** How midna reaches the user. Hosts up to 0.13.12 say nothing. */
+function deliveryLine(s: Status): string {
+  if (!s.delivery) return "";
+  const imsg = !s.imsg?.configured ? "iMessage not set up" : `iMessage's Mac ${s.imsg.online ? "online" : "offline"}`;
+  return `delivery  ${s.delivery === "imsg" ? "iMessage, the app when a send fails" : "the app"} · ${imsg}`;
 }
 
 /** Today's wakeup turns and what they cost. */
@@ -491,7 +500,7 @@ async function main(): Promise<void> {
     case "status": {
       const s = await reach(() => client().status());
       if (json) return out(s);
-      return console.log(`${s.name} ${s.version} on ${s.host.name}\n  mode      ${s.mode}\n  ${[...modelLines(s), ...accountLines(s).slice(0, 1)].join("\n  ")}\n  timezone  ${s.timezone}${alertsLine(s) ? `\n  ${alertsLine(s)}` : ""}\n  ${s.busy ? "working" : "idle"} · ${s.pendingWakeups} scheduled wakeup(s)${spendLines(s.spend)}${wakeupLine(s.wakeups)}`);
+      return console.log(`${s.name} ${s.version} on ${s.host.name}\n  mode      ${s.mode}\n  ${[...modelLines(s), ...accountLines(s).slice(0, 1)].join("\n  ")}\n  timezone  ${s.timezone}${alertsLine(s) ? `\n  ${alertsLine(s)}` : ""}${deliveryLine(s) ? `\n  ${deliveryLine(s)}` : ""}\n  ${s.busy ? "working" : "idle"} · ${s.pendingWakeups} scheduled wakeup(s)${spendLines(s.spend)}${wakeupLine(s.wakeups)}`);
     }
     case "version":
     case "--version":
@@ -540,6 +549,13 @@ async function main(): Promise<void> {
       if (!channel) return console.log(alertsLine(await reach(() => c.status())) || "this midna is older than 0.13: alerts go to Telegram");
       if (channel !== "telegram" && channel !== "both" && channel !== "push") die("alerts go to `telegram`, `both` or `push`");
       return console.log(alertsLine(await reach(() => c.updateSettings({ alerts: channel }))));
+    }
+    case "delivery": {
+      const c = client();
+      const mode = rest[0];
+      if (!mode) return console.log(deliveryLine(await reach(() => c.status())) || "this midna is older than delivery modes: it reaches you through its apps");
+      if (mode !== "app" && mode !== "imsg") die("delivery is `app` or `imsg`");
+      return console.log(deliveryLine(await reach(() => c.updateSettings({ delivery: mode }))));
     }
     case "pair": {
       const { code, expiresAt } = await reach(() => client().pairingCode());

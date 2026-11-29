@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { Account, AlertChannel, Mode } from "@midna/protocol";
+import type { Account, AlertChannel, DeliveryMode, Mode } from "@midna/protocol";
 import { Attachments } from "./attachments.ts";
 import { Bus } from "./bus.ts";
 import { openDatabase } from "./db.ts";
@@ -14,6 +14,7 @@ import { Permissions } from "./permissions.ts";
 import { Log, MAIN } from "./log.ts";
 import { Memory } from "./memory.ts";
 import { Planning } from "./planning.ts";
+import { Imsg } from "./imsg.ts";
 import { Push } from "./push.ts";
 import { Outbox, Schedule } from "./schedule.ts";
 
@@ -39,6 +40,8 @@ export interface Settings {
   hands: "on" | "paused";
   /** Where alerts go: "telegram", "both" (push and Telegram) or "push" (Telegram only when no push got through). */
   alerts: AlertChannel;
+  /** How midna reaches the user: its apps, or iMessage. */
+  delivery: DeliveryMode;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   rituals: { morning: "0 8 * * *", evening: "0 21 * * *", weekly: "0 18 * * 0" },
   hands: "on",
   alerts: "both",
+  delivery: "app",
 };
 
 /** Everything midna knows, in one SQLite file. */
@@ -69,6 +73,7 @@ export class Store {
   readonly hands: Hands;
   readonly jobs: Jobs;
   readonly push: Push;
+  readonly imsg: Imsg;
   readonly location: Location;
   readonly alarms: Alarms;
   readonly focus: Focus;
@@ -86,6 +91,7 @@ export class Store {
     this.hands = new Hands(db);
     this.jobs = new Jobs(db, this.schedule);
     this.push = new Push(db);
+    this.imsg = new Imsg(db);
     this.location = new Location(db);
     this.alarms = new Alarms(db);
     this.focus = new Focus(db);

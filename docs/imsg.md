@@ -1,0 +1,58 @@
+# iMessage delivery
+
+*Built 2026-11-29 (after 0.13.12). Code: `packages/daemon/src/imsg.ts`; tests: `packages/daemon/test/imsg.test.ts`.*
+
+midna can reach the user by iMessage instead of through its apps. The user switches between the two **delivery modes**. Only delivery changes: tools, access, wakeups, rituals and the brain are the same in both.
+
+## How it works
+
+A Mac that stays on (charizard, the Mac mini) is signed into Messages with an Apple ID that belongs to midna alone. midna drives it through the midna app on that Mac, its [hands](device-hands.md). The Mac needs nothing new installed.
+
+- **Out:** while delivery is `imsg`, everything the phone's push would carry goes by iMessage instead: reminders, `message_user`, `ask_user` questions, approvals, and replies to what the user said on the phone. Replies to a text always go back by iMessage. Each item is one AppleScript `send` to the user's handle. Markdown becomes plain text, and an urgent item starts with ❗. Files are written to `~/Pictures/midna` on the Mac (`file_write`), then sent as files.
+- **Quiet hours and priorities** are the outbox's, so they behave as before. Non-urgent news waits until quiet hours end, urgent goes at once, and `fyi` is never texted. Replies to a desktop or CLI message stay there.
+- **Cards:** a question's options are numbered under it, followed by "Reply with a number." A reply of `2`, `2.`, `#2`, `option 2` or the option's own words answers the latest open question that went by iMessage, within 24 h. For an approval, it answers the approval. Any other reply is an ordinary message.
+- **In:** the user's messages are read from `~/Library/Messages/chat.db` on the Mac with `/usr/bin/sqlite3 -readonly -json`, run by the app's `shell`. Only one-to-one messages from a handle in `from` are read; tapbacks, groups and system items are skipped. Text comes from `text`, or is decoded from `attributedBody` (typedstream) when `text` is empty. Files are fetched with `file_read`. Each message becomes the user's chat message `via imsg`, on the same path as `POST /v1/messages`. A cursor (the last ROWID, in settings as `state:imsg:cursor`) starts at chat.db's end on the first run, so old history is never replayed.
+- **Waiting:** one shell command checks chat.db every 2 s and returns as soon as a message arrives, or after 9 minutes. That costs one hands command per batch of messages, or per 9 minutes when nothing comes, instead of one every 2 s. It reads in both modes, so `/mode imsg` works by iMessage too.
+- **Fallback:** if any step of a send fails (the Mac is offline, Messages isn't signed in, an error from AppleScript), the item goes to the phone as a push, whatever wantsPush says. It is kept in `imsg_sends` as `failed` with the reason and logged as `[midna] imsg: outbox #N didn't go by iMessage (…)`. iMessage itself can still fail silently after AppleScript accepted the message (for example, the recipient isn't on iMessage). midna doesn't see that.
+- **Gating:** delivery's hands commands are `system` requests. They run where the capability (script, shell, files) is **On** in the Mac's app, in either permission mode, and never wait for a yes. A capability on Ask, or the global hands pause, stops iMessage, and everything falls back to the app. Each command goes in the hands audit log like any other, with the text sent or read.
+
+## Switching
+
+- `/mode imsg` or `/mode app`, typed in any chat (app, desktop, CLI, or by iMessage). `/mode` alone says which mode is on. The command isn't sent to the brain.
+- The setting: `PATCH /v1/settings {"delivery":"imsg"|"app"}`; `GET /v1/status` shows `delivery` and `imsg: {configured, online}`. From a terminal: `midna delivery [app|imsg]`.
+- It is stored in midna's database (`settings.delivery`, `app` by default). A switch is confirmed on the **new** channel. `imsg` is refused while config.json has no `imsg` section.
+
+## Config (`config.json` on the host, in MIDNA_HOME)
+
+```json
+"imsg": {
+  "device": "dev_6ce8179a217a",
+  "to": "+8210XXXXXXXX",
+  "from": ["+8210XXXXXXXX", "justin@…"],
+  "account": "midna-…@icloud.com",
+  "stage": "~/Pictures/midna"
+}
+```
+
+| key | |
+|---|---|
+| `device` | the Mac's hands device id (or its name). charizard is `dev_6ce8179a217a` |
+| `to` | where midna texts the user: a phone number in E.164, or their Apple ID's email |
+| `from` | the user's handles whose messages count as theirs; `[to]` when left out |
+| `account` | optional: midna's Apple ID. When set, Messages sends only from the iMessage account whose description is exactly this, and fails over to the app otherwise. Leave it out to use the Mac's only iMessage account |
+| `stage` | optional: where outgoing files wait on the Mac |
+
+The config is read at startup; restart midna after changing it.
+
+## Setting up the Mac (charizard)
+
+1. **Apple ID:** make a new Apple ID for midna (not done here). On charizard, open Messages → Settings → iMessage, sign out the account that's there now (Messages takes one iMessage account), and sign in with midna's. Under "You can be reached for iMessage at", tick its email, and set "Start new conversations from" to it. The Mac's own iCloud sign-in can stay as it is.
+2. **Text it once from the phone:** send any message from the user's handle to midna's Apple ID, so the conversation exists and chat.db has the handle.
+3. **Full Disk Access:** the reading process is `/usr/bin/sqlite3`, started by the login shell of **midna.app** (`~/Applications/midna.app`, binary `Contents/MacOS/midna-desktop`). macOS checks the app that is responsible for it, so it is **midna.app** that needs Full Disk Access (System Settings → Privacy & Security → Full Disk Access), not sqlite3, zsh or Terminal. charizard already reports it granted.
+4. **Automation → Messages** for midna.app (asked the first time it sends; charizard already reports `com.apple.MobileSMS: granted`).
+5. In the midna app on charizard, **Script, Shell and Files set to On** (they are now), and the app running and signed in to this midna.
+6. Keep charizard awake and logged in (Energy: prevent automatic sleeping, and log in automatically), because Messages and the app run in the user session.
+
+## Deploying
+
+On the host: add the `imsg` section to `config.json`, then `make update` (it rebuilds, reinstalls and restarts the service). The desktop app on the Mac needs no update. Check with `midna status` (the `delivery` line) and `midna delivery`, then type `/mode imsg` in the app. The confirmation should arrive as an iMessage. If it doesn't, the app gets it, and `journalctl --user -u midna` says why.
