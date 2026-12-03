@@ -1,6 +1,6 @@
 # iMessage delivery
 
-*Built 2026-11-29 (after 0.13.12). Code: `packages/daemon/src/imsg.ts`; tests: `packages/daemon/test/imsg.test.ts`.*
+*Built 2026-11-29 (after 0.13.12); typing bubble and Read added 2026-12-02, paced by the daemon through `script` since 2026-12-03. Code: `packages/daemon/src/imsg.ts`, `packages/daemon/src/imsg-presence.ts`; tests: `packages/daemon/test/imsg.test.ts`.*
 
 midna can reach the user by iMessage instead of through its apps. The user switches between the two **delivery modes**. Only delivery changes: tools, access, wakeups, rituals and the brain are the same in both.
 
@@ -14,6 +14,7 @@ A Mac that stays on (charizard, the Mac mini) is signed into Messages with an Ap
 - **In:** the user's messages are read from `~/Library/Messages/chat.db` on the Mac with `/usr/bin/sqlite3 -readonly -json`, run by the app's `shell`. Only one-to-one messages from a handle in `from` are read; tapbacks, groups and system items are skipped. Text comes from `text`, or is decoded from `attributedBody` (typedstream) when `text` is empty. Files are fetched with `file_read`. Each message becomes the user's chat message `via imsg`, on the same path as `POST /v1/messages`. A cursor (the last ROWID, in settings as `state:imsg:cursor`) starts at chat.db's end on the first run, so old history is never replayed.
 - **Waiting:** one shell command checks chat.db every 2 s and returns as soon as a message arrives, or after 9 minutes. That costs one hands command per batch of messages, or per 9 minutes when nothing comes, instead of one every 2 s. It reads in both modes, so `/mode imsg` works by iMessage too.
 - **Fallback:** if any step of a send fails (the Mac is offline, Messages isn't signed in, an error from AppleScript), the item goes to the phone as a push, whatever wantsPush says. It is kept in `imsg_sends` as `failed` with the reason and logged as `[midna] imsg: outbox #N didn't go by iMessage (…)`. iMessage itself can still fail silently after AppleScript accepted the message (for example, the recipient isn't on iMessage). midna doesn't see that.
+- **Typing bubble and Read** (optional, off by default): see [Presence](#presence-the-typing-bubble-and-read) below.
 - **Gating:** delivery's hands commands are `system` requests. They run where the capability (script, shell, files) is **On** in the Mac's app, in either permission mode, and never wait for a yes. A capability on Ask, or the global hands pause, stops iMessage, and everything falls back to the app. Each command goes in the hands audit log like any other, with the text sent or read.
 
 ## Switching
@@ -30,7 +31,9 @@ A Mac that stays on (charizard, the Mac mini) is signed into Messages with an Ap
   "to": "+8210XXXXXXXX",
   "from": ["+8210XXXXXXXX", "justin@…"],
   "account": "midna-…@icloud.com",
-  "stage": "~/Pictures/midna"
+  "stage": "~/Pictures/midna",
+  "typing": true,
+  "readReceipts": true
 }
 ```
 
@@ -41,6 +44,9 @@ A Mac that stays on (charizard, the Mac mini) is signed into Messages with an Ap
 | `from` | the user's handles whose messages count as theirs; `[to]` when left out |
 | `account` | optional: midna's Apple ID. When set, Messages sends only from the iMessage account whose description is exactly this, and fails over to the app otherwise. Leave it out to use the Mac's only iMessage account |
 | `stage` | optional: where outgoing files wait on the Mac |
+| `typing` | optional, `false` by default: show the typing bubble while midna works on an answer to a text. Only on a Mac that is midna's alone (see Presence) |
+| `readReceipts` | optional, `false` by default: bring the conversation to the front when the user's texts arrive, so Messages marks them Read |
+| `typingMaxS` | optional: how long one bubble may last at most, in seconds (`600`, at most `3600`) |
 
 The config is read at startup; restart midna after changing it.
 
@@ -53,6 +59,46 @@ The config is read at startup; restart midna after changing it.
 5. In the midna app on charizard, **Script, Shell and Files set to On** (they are now), and the app running and signed in to this midna.
 6. Keep charizard awake and logged in (Energy: prevent automatic sleeping, and log in automatically), because Messages and the app run in the user session.
 
+## Presence: the typing bubble and Read
+
+Two touches that make the conversation feel alive. Both use only what macOS gives any app: System Events' synthetic keys (Accessibility) and Messages' own scripting. No SIP change, no private API, nothing injected into Messages.
+
+- **Typing bubble** (`typing: true`). When a chat turn starts on something the user texted (the conversation's latest user message came `via imsg`) while delivery is `imsg`, the Mac opens midna's conversation with `to` and loops: type one `.` into the message box, hold it ~5 s, delete it, ~2 s, again. The user's phone shows midna typing. Before each iMessage midna sends while the bubble is up, the loop is stopped and the box emptied. If the turn goes on after a mid-turn `message_user`, the bubble comes back until the answer. The turn's end, whether answered, failed, or interrupted with nothing after it, stops it too. So does midna shutting down. The loop ends by itself after `typingMaxS` (10 min), leaving the box empty.
+- **Read** (`readReceipts: true`). When the chat.db watch brings new texts from the user, the Mac brings their conversation to the front of Messages, which marks them Read (with "Send read receipts" on). While the bubble is up the conversation is in front already, so nothing more is done.
+
+**How it runs.** The daemon paces the bubble; the Mac only runs single steps. Each step is one AppleScript (`PRESENCE_APPLESCRIPT` in `imsg-presence.ts`) sent as a hands **`script`** command (`language: applescript`), the same capability that sends messages. It has to be `script`: the midna app itself holds Accessibility, and System Events keys from an `osascript` started by the app's `shell` are dropped without an error on macOS 26. A script can't take arguments, so each step is the shared handlers plus `on run` → `my main(<action>, <to>, <the user's other handles>, <quiet>)`, every argument an escaped AppleScript string. The actions:
+
+| | |
+|---|---|
+| `type` | one `.` into the conversation's empty box. Returns `busy` without touching anything when the Mac's last input event (`ioreg -c IOHIDSystem` → `HIDIdleTime`, via `do shell script`) is fewer than `quiet` seconds ago |
+| `untype` | deletes the box's `.`s, only if that's all it holds |
+| `clear` | empties the box (⌘A, Delete), checked afterwards |
+| `peek` | the conversation to the front (Read) |
+
+The loop is a timer in the daemon: `type`, hold 5 s, `untype`, gap 2 s, again, until the turn ends or `typingMaxS`. Steps go through the bridge's one queue with the sends, so two never overlap on the Mac: a send waits for a step in flight, then the bubble stops (its timers cut short) and, if midna may have left a `.` (a `dirty` flag), the box is emptied with `clear` before the message goes. `quiet` is 30 s, or less right after midna's own keys (seconds since its last key, minus 1), so its own keystrokes don't count as someone at the Mac. A failed step is logged once (`[midna] imsg: type on the Mac didn't work (…)`, again only when the reason changes) and never holds up or diverts a send; a round skipped for someone at the Mac is logged once per stretch. Nothing is installed on the Mac.
+
+**Safety.** Every step acts on the one-to-one conversation with `to` and nothing else:
+
+1. It finds the name Messages shows for that conversation: the `name` of the participant whose handle is `to`. It refuses if another participant, or a group, has the same name, because the window couldn't tell them apart.
+2. It opens the conversation with `open imessage://<to>` only if it isn't in front already. Then it checks that Messages is frontmost and that its front window is that name (visible, not minimized).
+3. It checks that the focused element is a text area (not the search field) whose window is that conversation's.
+4. If any check fails, the step does nothing, and the script's error says why (midna's log).
+
+The only keys ever sent are `.`, Delete (key code 51) and, to empty the box, ⌘A then Delete in that text area. Return is never pressed, and nothing is ever sent by the script. A typing round types only into an empty box, and deletes only its own `.`s. Text someone else left there is not touched until the final empty-out. A round is skipped while someone uses the Mac: an input event less than 30 s ago (`HIDIdleTime`) that wasn't midna's own key. Such a round doesn't even open the conversation.
+
+**Limits.** Synthetic keys go to the frontmost app, so Messages has to own the screen while the bubble is up. The Mac must be **dedicated** to midna: anyone using it would see Messages pulled to the front and a `.` typed. midna skips rounds while someone is active, but it can't share the screen. The bubble follows keystrokes, so it lags a second or two, and it drops between rounds for about as long as the gap. A conversation whose window title isn't the participant's name, for example after a rename in Contacts that Messages hasn't picked up, fails the check, and then nothing is typed (look in midna's log).
+
+### The dedicated Mac (Justins-MacBook-Pro)
+
+The Intel MacBook Pro `Justins-MacBook-Pro` (hands device `dev_dd3d29d16e54`) takes over from charizard as the Mac that does nothing but carry midna's iMessages. Set it up as in [Setting up the Mac](#setting-up-the-mac-charizard), with `"device": "dev_dd3d29d16e54"`, and also:
+
+1. **Accessibility for midna.app:** System Settings → Privacy & Security → Accessibility → add `~/Applications/midna.app` and turn it on. The keys come from the app's own `script` capability (in-process AppleScript), so the app is what needs it. Script must be **On** in the app.
+2. **Automation → System Events** for midna.app, besides Messages (asked the first time).
+3. **Messages → Settings → iMessage → "Send read receipts" on**, or Read never shows on the phone.
+4. **Sleep off:** Energy (Battery and Power Adapter) → prevent automatic sleeping when the display is off. Also `sudo pmset -a sleep 0 disksleep 0` and `sudo pmset -a displaysleep 10` (the display may sleep; the Mac may not). Log in automatically, and no screen lock (Lock Screen → require password: never), because synthetic keys don't reach a locked screen.
+5. **Battery capped at 80%:** it lives on the charger, so cap the charge with [`bclm`](https://github.com/zackelia/bclm) (Intel): `sudo bclm write 80 && sudo bclm persist`. Check with `bclm read`.
+6. Leave Messages open with midna's conversation selected. Don't use this Mac for anything else.
+
 ## Deploying
 
-On the host: add the `imsg` section to `config.json`, then `make update` (it rebuilds, reinstalls and restarts the service). The desktop app on the Mac needs no update. Check with `midna status` (the `delivery` line) and `midna delivery`, then type `/mode imsg` in the app. The confirmation should arrive as an iMessage. If it doesn't, the app gets it, and `journalctl --user -u midna` says why.
+On the host: add the `imsg` section to `config.json`, then `make update` (it rebuilds, reinstalls and restarts the service). The desktop app on the Mac needs no update (presence steps are plain `script` commands). Check with `midna status` (the `delivery` line) and `midna delivery`, then type `/mode imsg` in the app. The confirmation should arrive as an iMessage. If it doesn't, the app gets it, and `journalctl --user -u midna` says why.

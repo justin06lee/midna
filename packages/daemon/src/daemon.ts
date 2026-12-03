@@ -185,7 +185,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       app: (item, fallback) => push.onOutbox(item, fallback),
     },
   });
-  const unpush = store.bus.on((e) => e.type === "outbox" && imsg.onOutbox(e.item));
+  const unpush = store.bus.on((e) => {
+    if (e.type === "outbox") imsg.onOutbox(e.item);
+    // A turn's start and end: the typing bubble, when config.imsg.typing is on.
+    else if (e.type === "status") imsg.onStatus(e);
+  });
 
   const bridges = new Bridges({ MIDNA_URL: base });
   const found = opts.vault !== undefined ? (opts.vault ?? { missing: "there's no vault here" }) : vaultSettings(home, config.vault);
@@ -311,7 +315,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     console.error(`[midna] gave up on wakeup(s) ${recovered.gaveUp.map((id) => `#${id}`).join(", ")}: restarts cut their turn short too often`);
   if (stillRunning) console.log(`  jobs      ${stillRunning} still running`);
   if (push.configured) console.log(`  push      ${push.phones()} phone(s)`);
-  if (imsg.configured) console.log(`  imsg      through ${imsg.config!.device}, to ${imsg.config!.to}; delivery: ${s.delivery}`);
+  if (imsg.configured) {
+    const extras = [imsg.config!.typing && "typing", imsg.config!.readReceipts && "read receipts"].filter(Boolean).join(", ");
+    console.log(`  imsg      through ${imsg.config!.device}, to ${imsg.config!.to}; delivery: ${s.delivery}${extras ? `; ${extras}` : ""}`);
+  }
   if (Object.keys(config.bridges).length) console.log(`  bridges   ${Object.entries(config.bridges).filter(([, b]) => b.enabled).map(([n]) => n).join(", ") || "none enabled"}`);
 
   return {
