@@ -1,6 +1,7 @@
 import { MAIN, type Store } from "@midna/core";
 import type { HandsHandle, HandsOutcome } from "@midna/agent";
 import { IMSG_CLIENT, isAlert, plainText, type DeliveryMode, type MessageReceipt, type OutboxItem } from "@midna/protocol";
+import { PRESENCE_PATH, PRESENCE_SCRIPT, presenceCommand } from "./imsg-presence.ts";
 import { PHONE_CLIENT } from "./push.ts";
 
 /**
@@ -26,6 +27,17 @@ export interface ImsgConfig {
   account?: string;
   /** Where files wait on the Mac for Messages to send them; ~/Pictures/midna when left out. */
   stage?: string;
+  /**
+   * The typing bubble: while midna works on an answer to a text (and delivery
+   * is iMessage), the Mac types into the conversation's box and deletes it,
+   * again and again, until the answer goes. Needs a Mac that is midna's
+   * alone (docs/imsg.md). Off when left out.
+   */
+  typing?: boolean;
+  /** When the user's texts arrive, bring their conversation to the front, so Messages marks them Read. Off when left out. */
+  readReceipts?: boolean;
+  /** How long one bubble may last at most, in seconds; 600 when left out. */
+  typingMaxS?: number;
 }
 
 /** The config as used: every handle normalized. */
@@ -35,6 +47,9 @@ export interface Imsg {
   from: string[];
   account: string | null;
   stage: string;
+  typing: boolean;
+  readReceipts: boolean;
+  typingMaxS: number;
 }
 
 /** config.json's imsg, checked, or null when it's absent or unusable (said why, never fatal). */
@@ -46,8 +61,21 @@ export function loadImsg(config: Partial<ImsgConfig> | undefined): Imsg | null {
   }
   const to = normalizeHandle(config.to);
   const from = [...new Set((config.from?.length ? config.from : [config.to]).map(normalizeHandle).filter(Boolean))];
-  return { device: config.device.trim(), to, from, account: config.account?.trim() || null, stage: (config.stage?.trim() || "~/Pictures/midna").replace(/\/+$/, "") };
+  const maxS = Number(config.typingMaxS);
+  return {
+    device: config.device.trim(),
+    to,
+    from,
+    account: config.account?.trim() || null,
+    stage: (config.stage?.trim() || "~/Pictures/midna").replace(/\/+$/, ""),
+    typing: config.typing === true,
+    readReceipts: config.readReceipts === true,
+    typingMaxS: Number.isFinite(maxS) && maxS > 0 ? Math.min(Math.floor(maxS), 3600) : TYPING_MAX_S,
+  };
 }
+
+/** How long one typing bubble lasts at most, unless config says otherwise. */
+const TYPING_MAX_S = 600;
 
 /** A handle as chat.db keeps it: an email in lower case, a phone number as + and digits. */
 export function normalizeHandle(h: string): string {
@@ -323,6 +351,13 @@ export class ImsgBridge {
   private stopping = new AbortController();
   private reading: Promise<void> | null = null;
   private lastError: string | null = null;
+  /** The conversation whose turn answers a text, while that turn runs: the bubble shows for it. */
+  private typingIn: string | null = null;
+  /** Whether the Mac was told to type and not yet to stop. */
+  private typingOn = false;
+  /** Whether the presence script was written to the Mac since midna started. */
+  private presenceInstalled = false;
+  private presenceError: string | null = null;
 
   constructor(opts: ImsgOptions) {
     this.store = opts.store;
@@ -350,7 +385,13 @@ export class ImsgBridge {
   onOutbox(item: OutboxItem): void {
     const mode = this.config ? this.store.settings().delivery : "app";
     if (!wantsImsg(item, mode, (c) => this.store.log.lastUserClient(c))) return this.inlets.app(item, false);
-    this.queue = this.queue.then(() => this.deliver(item));
+    this.queue = this.queue.then(async () => {
+      // The box is emptied first, so the bubble goes as the message comes.
+      await this.stopTyping();
+      await this.deliver(item);
+      // Said mid-turn (message_user), with the answer still to come: the bubble again.
+      if (this.typingIn !== null) await this.startTyping();
+    });
   }
 
   /** Every send queued so far has finished. */
@@ -385,6 +426,77 @@ export class ImsgBridge {
     const r = await this.hands.run({ device: this.config!.device, op, args, episodeId: null, system: true, signal: this.stopping.signal, ...(timeoutMs ? { timeoutMs } : {}) });
     if (!r.ok) throw new Error(r.message);
     return r;
+  }
+
+  // ── presence: the typing bubble, and Read ──
+
+  /**
+   * A conversation's turn began ("thinking") or ended ("idle": answered,
+   * failed, or interrupted with nothing after it). A turn that answers a
+   * text, while delivery is iMessage and config.typing is on, shows the
+   * typing bubble until it ends or its answer goes.
+   */
+  onStatus(e: { conversationId: string | null; state: "thinking" | "idle" }): void {
+    if (!this.config?.typing || e.conversationId === null || this.stopping.signal.aborted) return;
+    if (e.state === "thinking") {
+      // An interrupted turn's next one: the bubble is up already.
+      if (this.typingIn === e.conversationId) return;
+      if (this.store.settings().delivery !== "imsg" || this.store.log.lastUserClient(e.conversationId) !== IMSG_CLIENT) return;
+      this.typingIn = e.conversationId;
+      this.queue = this.queue.then(() => this.startTyping());
+    } else if (this.typingIn === e.conversationId) {
+      this.typingIn = null;
+      this.queue = this.queue.then(() => this.stopTyping());
+    }
+  }
+
+  /** Whether the Mac is (as far as midna knows) showing the typing bubble. */
+  get typing(): boolean {
+    return this.typingOn;
+  }
+
+  private async startTyping(): Promise<void> {
+    // The turn was over before the queue came to it.
+    if (this.typingIn === null || this.typingOn || this.stopping.signal.aborted) return;
+    // Counted on from the attempt: a stop always follows, whatever the start did.
+    this.typingOn = true;
+    await this.presence("start");
+  }
+
+  private async stopTyping(): Promise<void> {
+    if (!this.typingOn) return;
+    this.typingOn = false;
+    await this.presence("stop");
+  }
+
+  /** One of the presence script's actions on the Mac; written there first. Never throws: a failure is said once, and nothing else changes. */
+  private async presence(action: "start" | "stop" | "peek"): Promise<boolean> {
+    const c = this.config!;
+    try {
+      const go = async () => {
+        if (!this.presenceInstalled) {
+          await this.run("file_write", { path: PRESENCE_PATH, text: PRESENCE_SCRIPT, mode: "overwrite" });
+          this.presenceInstalled = true;
+        }
+        const r = await this.run("shell", { command: presenceCommand(action, c.to, c.typingMaxS) }, 45_000);
+        return r.data as { exit: number | null; stdout: string; stderr: string };
+      };
+      let d = await go();
+      // The script is gone from the Mac: written again, once.
+      if (d.exit === 127) {
+        this.presenceInstalled = false;
+        d = await go();
+      }
+      if (d.exit !== 0) throw new Error(d.stderr.trim().slice(0, 300) || `the script exited ${d.exit}`);
+      if (this.presenceError) console.log(`[midna] imsg: typing and Read work on the Mac again`);
+      this.presenceError = null;
+      return true;
+    } catch (err) {
+      const why = (err as Error).message;
+      if (why !== this.presenceError) console.error(`[midna] imsg: ${action} on the Mac didn't work (${why})`);
+      this.presenceError = why;
+      return false;
+    }
   }
 
   // ── mode ──
@@ -437,6 +549,12 @@ export class ImsgBridge {
   }
 
   async stop(): Promise<void> {
+    // The bubble goes with midna, the box left empty; a Mac that doesn't answer isn't waited on for long.
+    this.typingIn = null;
+    const last = (this.queue = this.queue.then(() => this.stopTyping()));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([last, new Promise<void>((r) => (timer = setTimeout(r, 5_000)))]);
+    clearTimeout(timer);
     this.stopping.abort();
     await this.reading?.catch(() => {});
     await this.queue.catch(() => {});
@@ -481,6 +599,8 @@ export class ImsgBridge {
       cursor = head;
     }
     const rows = parseRows(await this.shell(watchCommand(cursor, c.from, waitS), (waitS + 30) * 1000));
+    // Read: the conversation in front for a moment (while the bubble shows, it is already).
+    if (rows.length && c.readReceipts && !this.typingOn) this.queue = this.queue.then(() => (this.typingOn ? undefined : this.presence("peek").then(() => {})));
     for (const row of rows) {
       if (this.stopping.signal.aborted) break;
       await this.take(row);
