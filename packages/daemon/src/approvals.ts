@@ -8,7 +8,7 @@ import type { ApprovalDecision, ApprovalRequest, Approver } from "./hands.ts";
  * the user's yes waits for it. The question goes everywhere at once — the
  * panel on the machine itself (its hands stream), every client (the event
  * stream), and the chat, as a question whose options are the answers, so
- * today's Telegram bridge and desktop chat can answer it as they are. The
+ * any chat — the apps', iMessage — can answer it as it is. The
  * first answer wins; none within APPROVAL_TIMEOUT_MS is no. "Allow for 10
  * min" lets that device and capability through without asking for a while.
  */

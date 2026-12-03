@@ -819,7 +819,7 @@ const sentWith = (n: number) => (n ? ` with ${n} attachment${n === 1 ? "" : "s"}
   );
   tool(
     "attach",
-    "Put files of any type on your reply in this chat — a screenshot you took, a chart, a PDF or zip you made, a log, a file from the web. They arrive with the reply, after its text, in the order you attach them (call it again to add more after); images show inline unless you send them as files. Works in the user's app and on Telegram. Call it before you finish; your reply can be short or even empty.",
+    "Put files of any type on your reply in this chat — a screenshot you took, a chart, a PDF or zip you made, a log, a file from the web. They arrive with the reply, after its text, in the order you attach them (call it again to add more after); images show inline unless you send them as files. Works in the user's apps and by iMessage. Call it before you finish; your reply can be short or even empty.",
     { files: files.min(1) },
     async (a) => {
       if (ctx.episodeKind !== "chat" || ctx.episodeId === null) throw new Error("there is no reply to attach to here — send files with message_user's attachments instead");

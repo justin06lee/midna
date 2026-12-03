@@ -33,7 +33,6 @@ import {
   type BridgeInfo,
   type CalendarBlock,
   type BridgeSetupResult,
-  type Delivery,
   type HandsStreamEvent,
   type Health,
   MAX_PERMISSION_DATA_BYTES,
@@ -231,7 +230,6 @@ export function createApp(deps: ServerDeps): Hono<Env> {
       accountFallback: s.accountFallback,
       ...(assistant.activeBrain()?.account ? { activeAccount: assistant.activeBrain()!.account } : {}),
       accounts: accountEmails(),
-      alerts: s.alerts,
       push: { configured: deps.push?.configured ?? false, phones: deps.push?.phones() ?? 0 },
       ledger: ledgerHere,
       delivery: s.delivery,
@@ -389,7 +387,7 @@ export function createApp(deps: ServerDeps): Hono<Env> {
   // ── the vault: ghostly's logins, for the user's own devices; Hermes looks them up through its MCP ──
   const vault = deps.vault instanceof Vault ? deps.vault : null;
   const noVault = typeof deps.vault === "string" ? deps.vault : "there's no vault here";
-  /** Bridges (Telegram, Hermes) and midna's host never open the vault through the API. */
+  /** Bridges (Hermes) and midna's host never open the vault through the API. */
   const vaultDevice = (c: Context<Env>) => (["desktop", "mobile", "cli"].includes(c.get("device").kind) ? null : c.json({ error: "the vault opens on your own devices only" }, 403));
   const vaultFailed = (c: Context<Env>, err: unknown) =>
     err instanceof VaultError ? c.json({ error: err.message }, err.status) : c.json({ error: (err as Error).message }, 500);
@@ -586,14 +584,6 @@ export function createApp(deps: ServerDeps): Hono<Env> {
 
   app.get("/v1/outbox", (c) => c.json(store.outbox.since(Number(c.req.query("since") ?? 0))));
 
-  /** Whether a bridge sends an outbox item too: under alerts "push", only what no push carried. */
-  app.get("/v1/outbox/:id/delivery", async (c) => {
-    const id = Number(c.req.param("id"));
-    if (!Number.isInteger(id) || id <= 0) return c.json({ error: "an outbox id is a positive whole number" }, 400);
-    if (!deps.push) return c.json({ channel: store.settings().alerts, push: "none", bridges: true } satisfies Delivery);
-    return c.json(await deps.push.delivery(id, Math.max(0, Number(c.req.query("wait") ?? 0) || 0)));
-  });
-
   /** A phone's Apple push token, kept with the pairing that sent it. */
   app.post("/v1/push", async (c) => {
     if (c.get("device").kind === "host") return c.json({ error: "push notifications go to the user's phone, not to midna's host" }, 403);
@@ -609,7 +599,7 @@ export function createApp(deps: ServerDeps): Hono<Env> {
   });
 
   // ── where the user is: the phone's fixes, kept forever, and the places it watches ──
-  /** The user's own devices see it; bridges (Telegram, Hermes) don't. */
+  /** The user's own devices see it; bridges (Hermes) don't. */
   const locationViewer = (c: Context<Env>) =>
     ["desktop", "mobile", "cli", "host"].includes(c.get("device").kind) ? null : c.json({ error: "where you are is shown on your own devices only" }, 403);
 

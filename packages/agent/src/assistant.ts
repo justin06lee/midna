@@ -1032,6 +1032,6 @@ function resultOf(path: string): { bytes: number; text?: string } {
 /** What a Hermes turn hears on top of its own system prompt: where this turn comes from. */
 export function hermesInstructions(kind: "chat" | "wakeup"): string {
   return kind === "chat"
-    ? "This turn comes from the midna app (or midna's own Telegram bot), not from your Telegram chat: the user reads your reply in the app. Lines marked [midna] are notes from the app's relay, not from the user."
+    ? "This turn comes from the midna app, not from your other chats: the user reads your reply in the app. Lines marked [midna] are notes from the app's relay, not from the user."
     : "This turn is a background task midna's app relay scheduled (an event from another program, a finished job, a follow-up). Whatever you reply is sent to the user in the midna app; reply exactly \"No reply needed\" to say nothing.";
 }

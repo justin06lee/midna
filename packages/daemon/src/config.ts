@@ -71,9 +71,20 @@ export function loadConfig(home = midnaHome()): DaemonConfig {
   const file = paths(home).config;
   if (!existsSync(file)) return structuredClone(DEFAULTS);
   const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<DaemonConfig>;
+  const bridges = { ...raw.bridges };
+  for (const name of REMOVED_BRIDGES) {
+    if (!(name in bridges)) continue;
+    delete bridges[name];
+    if (!warnedRemoved.has(name)) console.error(`[midna] config.json: bridges.${name} is ignored — midna no longer has a ${name} bridge`);
+    warnedRemoved.add(name);
+  }
   // A hand-edited `"listen": "tailscale0"` or `null` still means what it says.
-  return { ...structuredClone(DEFAULTS), ...raw, listen: [raw.listen ?? []].flat(), bridges: { ...raw.bridges } };
+  return { ...structuredClone(DEFAULTS), ...raw, listen: [raw.listen ?? []].flat(), bridges };
 }
+
+/** Bridges midna once shipped and no longer has (Telegram, removed after 0.13.13): a config that still names one loads, and the entry is left out. */
+const REMOVED_BRIDGES = ["telegram"];
+const warnedRemoved = new Set<string>();
 
 /** 0.0.0.0, ::, "" and their spellings: every network at once, the LAN included. */
 export const isWildcard = (addr: string) => /^(::ffff:)?[0:.]*$/i.test(addr);

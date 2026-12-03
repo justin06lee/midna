@@ -8,7 +8,6 @@
         "@midna/agent": "workspace:*",
         "@midna/daemon": "workspace:*",
         "@midna/protocol": "workspace:*",
-        "@midna/telegram": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.31.0",
         "@types/bun": "latest",
         "typescript": "^5.9.0",
@@ -23,7 +22,6 @@
       "dependencies": {
         "@midna/daemon": "workspace:*",
         "@midna/protocol": "workspace:*",
-        "@midna/telegram": "workspace:*",
       },
     },
     "clients/desktop": {
@@ -86,13 +84,6 @@
         "@bacons/apple-targets": "^5.0.0",
         "@types/react": "~19.3.0",
         "typescript": "~6.0.3",
-      },
-    },
-    "clients/telegram": {
-      "name": "@midna/telegram",
-      "version": "0.1.0",
-      "dependencies": {
-        "@midna/protocol": "workspace:*",
       },
     },
     "packages/agent": {
@@ -465,8 +456,6 @@
     "@midna/mobile": ["@midna/mobile@workspace:clients/mobile"],
 
     "@midna/protocol": ["@midna/protocol@workspace:packages/protocol"],
-
-    "@midna/telegram": ["@midna/telegram@workspace:clients/telegram"],
 
     "@modelcontextprotocol/sdk": ["@modelcontextprotocol/sdk@1.31.0", "", { "dependencies": { "@hono/node-server": "^1.19.9 || ^2.0.5", "ajv": "^8.17.1", "ajv-formats": "^3.0.1", "content-type": "^1.0.5", "cors": "^2.8.5", "cross-spawn": "^7.0.5", "eventsource": "^3.0.2", "eventsource-parser": "^3.0.0", "express": "^5.2.1", "express-rate-limit": "^8.2.1", "hono": "^4.11.4", "jose": "^6.1.3", "json-schema-typed": "^8.0.2", "pkce-challenge": "^5.0.0", "raw-body": "^3.0.0", "zod": "^3.25 || ^4.0", "zod-to-json-schema": "^3.25.1" }, "peerDependencies": { "@cfworker/json-schema": "^4.1.1" }, "optionalPeers": ["@cfworker/json-schema"] }, "sha512-UvTMgnNlnIBO/22ob2RcVGDlcvOslQs8T59+FTGdA0L27a39fdGF/EDETNtDVK4DZGpwomlsYpRdA8UXcVL/pw=="],
 

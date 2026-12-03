@@ -153,8 +153,8 @@ describe("the vault through midna's API", () => {
     expect(await phone.removeFromVault(added.id)).toEqual({ ok: true });
     await expect(phone.vaultPassword(added.id)).rejects.toMatchObject({ status: 404 });
 
-    const telegram = await pair("Telegram", "bridge");
-    await expect(telegram.vault()).rejects.toMatchObject({ status: 403 });
+    const hermes = await pair("Hermes", "bridge");
+    await expect(hermes.vault()).rejects.toMatchObject({ status: 403 });
     await expect(host.vault()).rejects.toMatchObject({ status: 403 });
 
     const said = logged.join("\n");

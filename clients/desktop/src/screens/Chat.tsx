@@ -407,7 +407,7 @@ export function Chat({
   );
 }
 
-/** How an approval ended, in words: "Allowed for 10 min by Justin's iPhone (telegram)". */
+/** How an approval ended, in words: "Allowed for 10 min by MacBook Air (device)". */
 function approvalOutcome(a: Approval): string {
   const by = a.answeredBy ? ` by ${a.answeredBy}${a.answeredVia ? ` (${a.answeredVia})` : ""}` : "";
   if (a.state === "allowed") return `${a.answer === "allow_10_min" ? "Allowed for 10 min" : "Allowed"}${by}`;

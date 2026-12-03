@@ -542,7 +542,7 @@ describe("device hands", () => {
         /* stopped */
       }
     })();
-    const telegram = await FakeDevice.pair("Telegram bridge", "bridge");
+    const chat = await FakeDevice.pair("Chat bridge", "bridge");
     const pending = tool("device_shell", { command: "brew upgrade" });
     const asked = await until("the approval", () => air.pending("shell")[0]);
     expect(asked).toMatchObject({ deviceId: air.id, deviceName: "MacBook Air", capability: "shell", op: "shell", summary: "run `brew upgrade` on MacBook Air", episodeId, state: "pending", answer: null });
@@ -552,22 +552,22 @@ describe("device hands", () => {
     const question = await until("the question", () => seen.find((e): e is Extract<StreamEvent, { type: "outbox" }> => e.type === "outbox" && e.item.id === asked.outboxId));
     expect(question.item).toMatchObject({ kind: "question", priority: "urgent", options: ["Allow", "Allow for 10 min", "Deny"], text: "midna wants to run `brew upgrade` on MacBook Air. Allow? No answer in 4 seconds means no." });
     await until("the approval event", () => seen.find((e) => e.type === "approval" && e.approval.id === asked.id));
-    // Tapping Allow on Telegram answers it, and midna never hears it as a message.
+    // Tapping Allow in a chat answers it, and midna never hears it as a message.
     const turns = runs.length;
-    const answered = (await telegram.client.send({ text: "Allow", client: "telegram", replyTo: asked.outboxId! })) as unknown as { approval: Approval };
-    expect(answered.approval).toMatchObject({ id: asked.id, state: "allowed", answer: "allow", answeredBy: "Telegram bridge", answeredVia: "telegram" });
+    const answered = (await chat.client.send({ text: "Allow", client: "chat", replyTo: asked.outboxId! })) as unknown as { approval: Approval };
+    expect(answered.approval).toMatchObject({ id: asked.id, state: "allowed", answer: "allow", answeredBy: "Chat bridge", answeredVia: "chat" });
     expect((await pending).text).toBe("MacBook Air: exit 0\nstdout:\nupgraded\n");
-    expect(air.commands.at(-1)).toMatchObject({ op: "shell", approval: { by: "Telegram bridge (telegram)", at: expect.any(Number) } });
-    expect((await host.deviceCommands(air.id, 1))[0]).toMatchObject({ decision: "approved", decidedBy: "Telegram bridge (telegram)", approvalId: asked.id, outcome: "ok" });
+    expect(air.commands.at(-1)).toMatchObject({ op: "shell", approval: { by: "Chat bridge (chat)", at: expect.any(Number) } });
+    expect((await host.deviceCommands(air.id, 1))[0]).toMatchObject({ decision: "approved", decidedBy: "Chat bridge (chat)", approvalId: asked.id, outcome: "ok" });
     // The first answer won: later ones are turned away, and midna's own host can't answer at all.
     await expect(air.client.answerApproval(asked.id, { answer: "deny", client: "device" }).catch(status)).resolves.toBe(409);
-    await expect(telegram.client.send({ text: "Deny", client: "telegram", replyTo: asked.outboxId! }).catch(status)).resolves.toBe(409);
+    await expect(chat.client.send({ text: "Deny", client: "chat", replyTo: asked.outboxId! }).catch(status)).resolves.toBe(409);
     await expect(host.answerApproval(asked.id, { answer: "allow" }).catch(status)).resolves.toBe(403);
     await expect(air.client.answerApproval("apr_nope", { answer: "allow" }).catch(status)).resolves.toBe(404);
     // Everyone hears it closed, its question is answered, and no turn ran for it.
     await until("closed on the device", () => air.approvals.get(asked.id)?.state === "allowed");
     await until("closed on the event stream", () => seen.find((e) => e.type === "approval" && e.approval.id === asked.id && e.approval.state === "allowed"));
-    expect(seen.find((e) => e.type === "user_message" && e.text === "Allow")).toMatchObject({ replyTo: asked.outboxId, client: "telegram" });
+    expect(seen.find((e) => e.type === "user_message" && e.text === "Allow")).toMatchObject({ replyTo: asked.outboxId, client: "chat" });
     expect(daemon.store.db.query("SELECT answered_at FROM outbox WHERE id = $id").get({ id: asked.outboxId })).toEqual({ answered_at: expect.any(Number) });
     await Bun.sleep(100);
     expect(runs.length).toBe(turns);

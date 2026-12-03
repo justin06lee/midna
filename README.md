@@ -17,7 +17,7 @@ The brain is whichever agent CLI you pick, through [yagami](../yagami): Claude C
 
 ## Status
 
-**Phase 2 — the desktop app.** The daemon, database, memory, objectives, scheduler, rituals, API, CLI and Telegram bridge work end to end, with live turns through Claude Code and Codex. The desktop app (Linux and macOS) finds your machines over makima or Tailscale, makes the one you click midna's home, and is where you talk to it. Not built yet: the unified inbox (mail connectors and spam filtering), calendar sync, the overnight memory pass that uses a model.
+**Phase 2 — the desktop app.** The daemon, database, memory, objectives, scheduler, rituals, API and CLI work end to end, with live turns through Claude Code and Codex. The desktop app (Linux and macOS) finds your machines over makima or Tailscale, makes the one you click midna's home, and is where you talk to it. Not built yet: the unified inbox (mail connectors and spam filtering), calendar sync, the overnight memory pass that uses a model.
 
 ## Install
 
@@ -47,7 +47,7 @@ On the host itself:
 make build install && midna setup
 ```
 
-`setup` asks for the brain (`claude:opus`, `codex:gpt-5.6-sol`, …), the timezone and the permission mode, then installs the service and optionally connects Telegram. `midna setup --yes --model … --timezone …` asks nothing. `bun run build:all` cross-builds `dist/midna-{linux,darwin}-{x64,arm64}`.
+`setup` asks for the brain (`claude:opus`, `codex:gpt-5.6-sol`, …), the timezone and the permission mode, then installs the service. `midna setup --yes --model … --timezone …` asks nothing. `bun run build:all` cross-builds `dist/midna-{linux,darwin}-{x64,arm64}`.
 
 ## Using it
 
@@ -89,9 +89,7 @@ A message you send while midna is working doesn't stop it: it reaches the turn i
 
 **From other programs:** `midna event --source ci --title "nightly build passed"` tells midna something happened elsewhere (`--json -` adds the details). midna hears it in the background, never as you, and it interrupts nothing; see [docs/inbound-events.md](docs/inbound-events.md).
 
-**From your phone:** in the app go to Settings → Your phone, paste a bot token from @BotFather, and send the bot the `/start <code>` it shows. `midna telegram setup` does the same from a terminal. The bot answers exactly one chat, yours, and ignores everyone else. `/pause` switches to ask mode and `/resume` switches back. Telegram's Reply on any message tells midna which one you mean, and the part you highlighted. Voice notes reach midna as words, transcribed by [una](https://github.com/justin06lee/una) in English mode (`una.language` in `telegram.json` changes it), with the recording attached. Each note stays in una's history, so una can learn from it.
-
-**Telegram for alerts only.** Set `"mode": "alerts"` on the bridge in `config.json` (`"bridges": { "telegram": { …, "mode": "alerts" } }`) and reload the bridges (`POST /v1/bridges/reload`, or restart midna). Telegram then gets reminders, what midna sends on its own (`message_user`, `ask_user` with their buttons) and anything urgent or normal; replies to your chat and anything `fyi` stay in the app. What you write there still reaches midna, and once a local day (midna's timezone) the bot answers "I'm on the midna app now. Telegram is for alerts only." Tapping a button still answers. The default, `"full"`, is everything; any other value is treated as `"full"` and logged.
+**From your phone:** the iPhone app (`clients/mobile`, [docs/mobile.md](docs/mobile.md)) pairs like any other device, and midna's reminders, questions and replies reach it as push notifications ([docs/push.md](docs/push.md)).
 
 **By iMessage:** midna can reach you by iMessage instead of through its apps, from a Mac signed into Messages with midna's own Apple ID, through that Mac's midna app. Type `/mode imsg` in any chat (or `midna delivery imsg`) and reminders, questions (numbered: reply `1`, `2`, …), notifications, files and replies come as texts. What you text back is your chat message, "via imsg". `/mode app` switches back. Only delivery changes. A text that fails to send comes through the app instead. Setup, including which app needs Full Disk Access: [docs/imsg.md](docs/imsg.md).
 
@@ -100,7 +98,7 @@ A message you send while midna is working doesn't stop it: it reaches the turn i
 ## How it fits together
 
 ```
-phone ── Telegram bridge ──┐
+phone ── iPhone app ───────┐
 laptop ── desktop app ─────┼── midna API (HTTP + event stream) ──┐
          └─ bundled `midna` (find machines, set one up over SSH)  │
                            └──────────── host ────────────────────┤
@@ -114,12 +112,12 @@ packages/protocol    the API contract and the app↔binary contract — the only
 packages/core        objectives, tasks, commitments, calendar, people, decisions, notes, memory, schedule, outbox
 packages/agent       the brain (yagami), midna's MCP tools, the system prompt, the orchestrator, brain health
 packages/daemon      midnad: API, event stream, scheduler, bridge supervisor, service install
-clients/cli          the `midna` command: hosts the daemon, finds machines, installs over SSH, runs the bridge
-clients/telegram     the Telegram bridge
+clients/cli          the `midna` command: hosts the daemon, finds machines, installs over SSH
+clients/mobile       the iPhone app: Expo + React Native
 clients/desktop      the desktop app: Tauri 2 + React; a thin Rust shell around the bundled `midna`
 ```
 
-**Every client is deletable.** The Telegram bridge and the desktop app are ordinary clients of the public API, each with its own device token. Nothing in `packages/` knows either exists, and the daemon knows bridges only by name and launch command. `bun run boundaries` enforces the dependency rule against real import statements. Replacing Telegram with a native phone app means writing another client of the same API.
+**Every client is deletable.** The desktop and phone apps are ordinary clients of the public API, each with its own device token. Nothing in `packages/` knows either exists, and the daemon knows bridges only by name and launch command. `bun run boundaries` enforces the dependency rule against real import statements.
 
 ## What midna keeps
 

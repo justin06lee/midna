@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { accountChoices, modelName, thinkingWith, type BridgeInfo, type BridgeSetupResult, type Connection, type DeviceInfo, type MidnaClient, type Status } from "@midna/protocol";
+import { accountChoices, modelName, thinkingWith, type Connection, type DeviceInfo, type MidnaClient, type Status } from "@midna/protocol";
 import { loadAppearance, setAppearance, type Appearance } from "../appearance";
-import { draftKey, useDraft, useSecretDraft } from "../drafts";
-import { copy, enableNotifications, inApp, launchAtLogin, openUrl, testNotification } from "../host";
+import { draftKey, useDraft } from "../drafts";
+import { enableNotifications, inApp, launchAtLogin, testNotification } from "../host";
 import { ModelMenu, useModels } from "../ModelMenu";
 import { Button, Group, Icon, Row, Section, Segmented, StateMark, Switch } from "../ui";
 import { useNotifications } from "../useNotifications";
@@ -35,7 +35,6 @@ export function Settings({
 }) {
   // The brains' own lists, so a stand-in and the fallbacks are called what their brains call them.
   const { brains, catalogues } = useModels(client, status, false);
-  const [bridges, setBridges] = useState<BridgeInfo[]>([]);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const drafts = draftKey(connection);
   const other = useDraft(`${drafts}:model`, "");
@@ -48,7 +47,6 @@ export function Settings({
   const [appearance, setAppearanceState] = useState<Appearance>(loadAppearance);
 
   useEffect(() => {
-    void client.bridges().then(setBridges, () => {});
     void client.devices().then(setDevices, () => {});
     void launchAtLogin().then(setAtLogin, () => setAtLogin(null));
   }, [client]);
@@ -66,7 +64,6 @@ export function Settings({
     }
   };
 
-  const telegram = bridges.find((b) => b.name === "telegram");
   const installed = brains.filter((b) => b.installed).map((b) => b.id);
   const brain = status?.brain;
   const host = status?.host.name ?? connection.host;
@@ -164,25 +161,6 @@ export function Settings({
             )}
           </Row>
           {status && <QuietHours saved={status.quietHours} drafts={drafts} save={save} />}
-        </Group>
-      </Section>
-
-      <Section title="Your phone">
-        <Group>
-          {telegram?.enabled ? (
-            <Row
-              label={
-                <span className="flex items-center gap-2">
-                  <StateMark state="running" /> Telegram is connected
-                </span>
-              }
-              note="midna messages you there when you're away from here."
-            />
-          ) : (
-            <div className="px-3 py-2.5">
-              <TelegramSetup client={client} drafts={drafts} onDone={() => void client.bridges().then(setBridges)} />
-            </div>
-          )}
         </Group>
       </Section>
 
@@ -311,75 +289,5 @@ function QuietHours({ saved, drafts, save }: { saved: Status["quietHours"]; draf
         }}
       />
     </Row>
-  );
-}
-
-function TelegramSetup({ client, drafts, onDone }: { client: MidnaClient; drafts: string; onDone: () => void }) {
-  const [token, setToken] = useSecretDraft(`${drafts}:telegram-token`);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<BridgeSetupResult | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  if (result) {
-    return (
-      <div className="rise">
-        <p className="text-[13px]">{result.instructions}</p>
-        <div className="mt-3 flex items-center gap-2">
-          <code className="selectable rounded-[7px] bg-control px-2.5 py-1 font-mono text-[13px]">{result.code}</code>
-          <Button
-            onClick={async () => {
-              await copy(result.code!);
-              setCopied(true);
-            }}
-            icon={<Icon name={copied ? "check" : "copy"} className="size-3.5" />}
-          >
-            {copied ? "Copied" : "Copy"}
-          </Button>
-          {result.link && (
-            <Button variant="primary" onClick={() => void openUrl(result.link!)} icon={<Icon name="external" className="size-3.5" />}>
-              Open the Bot
-            </Button>
-          )}
-        </div>
-        <Button variant="ghost" className="mt-2 -ml-3" onClick={onDone}>
-          Done
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div>
-      <p className="text-[12.5px] text-dim">
-        Until midna has its own phone app, it reaches you through a Telegram bot of your own. In Telegram, message{" "}
-        <a className="cursor-pointer text-accent" onClick={() => void openUrl("https://t.me/BotFather")}>
-          @BotFather
-        </a>
-        , send <span className="font-mono text-[11.5px]">/newbot</span>, and paste the token it gives you.
-      </p>
-      <div className="mt-3 flex items-center gap-2">
-        <input className="field h-7 flex-1 px-2 font-mono text-[12px]" placeholder="123456789:AA…" value={token} onChange={(e) => setToken(e.target.value)} spellCheck={false} />
-        <Button
-          variant="primary"
-          busy={busy}
-          disabled={!token.trim()}
-          onClick={async () => {
-            setBusy(true);
-            setError(null);
-            try {
-              setResult(await client.setupBridge("telegram", { token: token.trim() }));
-              setToken("");
-            } catch (err) {
-              setError((err as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          Connect
-        </Button>
-      </div>
-      {error && <p className="mt-2 text-[12px] text-ink-2">{error}</p>}
-    </div>
   );
 }

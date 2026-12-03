@@ -1,6 +1,6 @@
 # midna on the iPhone
 
-*v1 is built at `clients/mobile`: an Expo (SDK 58) + TypeScript app, iOS only. Since 2026-10-27 it is signed by the paid team (65UN46K6FA), ships through TestFlight to Justin alone, and gets push notifications (docs/push.md). Justin's answers of 2026-10-20 are below. The options weighed before them (makima on the phone, a relay, Telegram only) are in this file's history at 6150bfd.*
+*v1 is built at `clients/mobile`: an Expo (SDK 58) + TypeScript app, iOS only. Since 2026-10-27 it is signed by the paid team (65UN46K6FA), ships through TestFlight to Justin alone, and gets push notifications (docs/push.md). Justin's answers of 2026-10-20 are below. The options weighed before them (makima on the phone, a relay, a chat bridge only) are in this file's history at 6150bfd.*
 
 **How it is laid out and drawn** (since 2026-11-24): [redesign.md](redesign.md). Chat, Today and Vault are tabs in the system's own tab bar (`react-native-bottom-tabs`), which iOS 26 draws in Liquid Glass; Approvals and Settings open as sheets from the two round buttons in the clear bar at the top; the model is switched from a system menu in the field a message is written in (`@expo/ui`). The typeface is Space Grotesk, embedded by the `expo-font` plugin (`app.json`, `assets/fonts/`); icons are SF Symbols (`expo-symbols`); the rest of what floats is `expo-glass-effect`'s glass on iOS 26, and before it a raised shade.
 
@@ -20,7 +20,7 @@ Add an Expo package with `bunx expo install <name>`, so it is the version this S
     - Everything else stays HTTPS-only (`NSAllowsArbitraryLoads` is false).
     - Expo replaces the whole dictionary, not merging it, so `NSAllowsLocalNetworking` must stay listed there.
   - makima is not involved.
-- **Notifications are Telegram's** for now. The app has no push; revisit with the paid ($99) account. *Done 2026-10-27: push notifications, with Telegram kept as the fallback (docs/push.md).*
+- **Notifications** came from a chat bridge at first; the app had no push until the paid ($99) account. *Done 2026-10-27: push notifications (docs/push.md).*
 - **Face ID before any approval** is answered from the phone: Face ID only, with no passcode fallback, so a phone picked up unlocked can't say yes. This guards the phone, not midna's side: any paired token can still answer through `/v1/approvals` (the forgery item already with Justin).
 - **Location** (Settings → Location, off until turned on): precise fixes while moving, significant changes as a safety net, saved places, and a fix when midna asks by silent push, with "Always". Fixes go to midna with a location-only token the phone can read while locked. See docs/location.md.
 - **Face ID before a vault password** is shown or copied on the phone, the same way (Face ID only); the clipboard is cleared after 30 s if it still holds it. See docs/vault.md.
@@ -67,7 +67,7 @@ interface Annotation {
 ```
 
 - **Units:** coordinates are 0..1 of the image as displayed, after rotation. `at`, `from` and `to` are milliseconds.
-- **Attachments never change.** The app also uploads a flattened copy with the marks drawn in (linked by `renderedAs`), so the brain, Telegram and an older daemon see them.
+- **Attachments never change.** The app also uploads a flattened copy with the marks drawn in (linked by `renderedAs`), so the brain, other clients and an older daemon see them.
 - **Notes, frames and ranges reach the brain as text** with the message ("marked 0:42–0:51: 'here it freezes'"); it can cut a frame or clip from those times.
 - **Building it** needs a migration (an annotations column on messages and outbox items), and history must carry the annotations so clients can redraw them.
 - **On the phone,** `Line.attachments` stays as it is; marks attach beside it, keyed by attachment id.

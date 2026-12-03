@@ -1,6 +1,6 @@
 /**
  * The dependency rule that keeps every client deletable: the core never
- * imports a client, and the Telegram bridge — like any future client — sees
+ * imports a client, and every client — the desktop and phone apps, any future one — sees
  * nothing but the protocol. Checked against real import statements.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -11,10 +11,9 @@ const ALLOWED: Record<string, string[]> = {
   "packages/core": ["@midna/protocol"],
   "packages/agent": ["@midna/core", "@midna/protocol"],
   "packages/daemon": ["@midna/core", "@midna/agent", "@midna/protocol"],
-  "clients/telegram": ["@midna/protocol"],
   "clients/desktop/src": ["@midna/protocol"],
   "clients/mobile/src": ["@midna/protocol"],
-  "clients/cli": ["@midna/protocol", "@midna/daemon", "@midna/telegram"],
+  "clients/cli": ["@midna/protocol", "@midna/daemon"],
 };
 
 function files(dir: string): string[] {

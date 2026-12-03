@@ -188,9 +188,8 @@ function alarmsNote(allowed: AlarmAuthorization): string {
 /** Where reminders and questions reach the user while the app is closed. */
 function whereAlertsGo(midna: Midna): string {
   const pushes = midna.push === "on" && midna.status?.push?.configured;
-  if (pushes && midna.status?.alerts === "push") return "Reminders, questions and notifications reach you here; Telegram gets one only when a notification can't.";
-  if (pushes && midna.status?.alerts === "both") return "Reminders, questions and notifications reach you here and on Telegram.";
-  return "midna's messages reach you on Telegram while this app is closed.";
+  if (pushes) return "Reminders, questions and notifications reach you here.";
+  return "Turn on notifications so midna's reminders and questions reach you while this app is closed.";
 }
 
 const s = StyleSheet.create({

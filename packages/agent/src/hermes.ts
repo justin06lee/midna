@@ -8,7 +8,7 @@ import { BrainError, type BrainResult, type BrainRun } from "./brain.ts";
  * The Hermes brain (`midna model hermes`): midna's chat turns go to the Hermes
  * agent's api_server on this machine, which has midna's persona, memory and
  * tools (the Mac's hands through the midna-body MCP, the chat archive) and is
- * the one assistant the user talks to on Telegram too. midna stays the body:
+ * the one assistant the user talks to elsewhere too. midna stays the body:
  * pairing, the outbox and push, approvals and attachments.
  *
  * A turn is a Hermes run (`POST /v1/runs`) whose events stream back over SSE:

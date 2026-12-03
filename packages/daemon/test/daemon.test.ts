@@ -580,7 +580,7 @@ describe("midnad", () => {
     };
     await client.send({ text: "first thing", client: "test" });
     await until("first turn running", () => prompts.length === 1 || undefined);
-    await client.send({ text: "/queue second thing", client: "telegram" });
+    await client.send({ text: "/queue second thing", client: "mobile" });
     await Bun.sleep(400); // longer than the coalescing window: nothing is interrupted
     // Neither counts as handled while the first turn runs; the prefix is gone.
     const waiting = daemon.store.log.unseen("main").filter((m) => m.role === "user").map((m) => m.text);
@@ -611,7 +611,7 @@ describe("midnad", () => {
     };
     await client.send({ text: "build the slides for tonight", client: "desktop" });
     await until("mid-tool", () => events.slice(seen).some((e) => e.type === "activity" && e.tool === "Bash") || undefined);
-    await client.send({ text: "stop — the meeting moved to Friday", client: "telegram" });
+    await client.send({ text: "stop — the meeting moved to Friday", client: "mobile" });
     await until("reply", () => outbox().find((i) => i.text === "Stopped the slides — Friday it is, noted."));
 
     const [cut, next] = turns as [BrainRun, BrainRun];
@@ -645,7 +645,7 @@ describe("midnad", () => {
     await until("turn running", () => turns.length === 1 || undefined);
     const burst = ["actually make it Busan", "two nights", "and book the KTX"];
     for (const text of burst) {
-      await client.send({ text, client: "telegram" });
+      await client.send({ text, client: "mobile" });
       await Bun.sleep(60);
     }
     await until("reply", () => outbox().find((i) => i.text === "Busan, two nights, KTX — on it."));
@@ -768,7 +768,7 @@ describe("midnad", () => {
     };
     await client.send({ text: "write the report", client: "desktop" });
     await until("turn running", () => turns.length === 1 || undefined);
-    await client.send({ text: "add the Q3 numbers too", client: "telegram" });
+    await client.send({ text: "add the Q3 numbers too", client: "mobile" });
     await until("reply", () => outbox().find((i) => i.text === "Report's done, with the Q3 numbers in."));
     await daemon.assistant.idle();
 
@@ -776,7 +776,7 @@ describe("midnad", () => {
     expect(turns[0]!.signal!.aborted).toBe(false);
     expect(heard.length).toBe(1);
     expect(heard[0]).toStartWith("[midna] A message from the user, sent while you were working on this — real user input");
-    expect(heard[0]).toContain("via telegram] User: add the Q3 numbers too");
+    expect(heard[0]).toContain("via mobile] User: add the Q3 numbers too");
     expect(heard[0]).toContain("one-line acknowledgment with message_user");
     expect(outbox().slice(said).map((i) => i.text)).toEqual(["Seen — I'll add the Q3 numbers once the draft's done.", "Report's done, with the Q3 numbers in."]);
     expect(daemon.store.log.unseen("main").filter((m) => m.role === "user")).toEqual([]);
@@ -830,7 +830,7 @@ describe("midnad", () => {
     await client.send({ text: "migrate the photos", client: "test" });
     await until("turn running", () => turns.length === 1 || undefined);
     await Bun.sleep(50);
-    await client.send({ text: "/stop", client: "telegram" });
+    await client.send({ text: "/stop", client: "mobile" });
     await until("reply", () => outbox().find((i) => i.text === "Stopped the migration."));
     expect(heard).toEqual([]);
     expect(turns[0]!.signal!.aborted).toBe(true);

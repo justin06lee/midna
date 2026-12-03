@@ -1,18 +1,12 @@
 # Push notifications
 
-midna sends the iPhone app a push notification for each **alert**: reminders, questions and cards (`ask_user`), and urgent or normal notifications (`message_user`). These are the same items Telegram's alerts mode carries (`isAlert` in `packages/protocol`). It also pushes each **chat reply when the user last wrote from the phone** (`wantsPush` in `packages/daemon/src/push.ts`): the app is usually closed by the time a reply comes. A reply to what was said on the desktop, Telegram or the CLI arrives there, not on the phone. Anything fyi stays in the app. The Mac app's own notifications are in [desktop-notifications.md](desktop-notifications.md).
+midna sends the iPhone app a push notification for each **alert**: reminders, questions and cards (`ask_user`), and urgent or normal notifications (`message_user`). (`isAlert` in `packages/protocol`). It also pushes each **chat reply when the user last wrote from the phone** (`wantsPush` in `packages/daemon/src/push.ts`): the app is usually closed by the time a reply comes. A reply to what was said on the desktop or the CLI arrives there, not on the phone. Anything fyi stays in the app. The Mac app's own notifications are in [desktop-notifications.md](desktop-notifications.md).
 
-## Where alerts go: `midna alerts`
+## Where alerts go
 
-| Setting | Push | Telegram |
-| --- | --- | --- |
-| `both` (default) | every alert, to each registered phone | every alert, as before |
-| `push` | every alert | only the alerts no push carried: no APNs key, no phone registered, or Apple refused it |
-| `telegram` | none | every alert |
+Every alert goes to each registered phone, and the outcome is recorded (`push_sends`, migration 12): sent, failed (Apple refused it, or no phone took it), or none (no APNs key, or no phone registered). A push still pending after a restart counts as failed. While delivery is iMessage ([imsg.md](imsg.md)), alerts go by iMessage instead, with the push as the fallback.
 
-`both` is the default so Telegram stays exactly as it was while push proves itself. Once it has, `midna alerts push` makes Telegram the fallback. Telegram's own mode (full or alerts) still decides whether it gets chat replies; the setting above is only about alerts.
-
-How the fallback works: the daemon pushes each alert as it is released and records the outcome (`push_sends`, migration 12). Before sending an alert, the Telegram bridge asks `GET /v1/outbox/:id/delivery?wait=12000`. Under `push`, the daemon holds that answer until Apple has replied (at most 15 s), then says whether bridges should send it. An older host, an error or a timeout means Telegram sends it. A push still pending after a restart counts as failed.
+Up to 0.13.13 an `alerts` setting (`telegram`, `both`, `push`) chose between push and the Telegram bridge, and bridges asked `GET /v1/outbox/:id/delivery` before sending. Both went with the bridge: an `alerts` value left in the database is no longer read, and push behaves as it did under `both` and `push`.
 
 ## Turning it on at the host
 
@@ -25,9 +19,8 @@ How the fallback works: the daemon pushes each alert as it is released and recor
    "push": { "apns": { "keyId": "<KEYID>", "teamId": "65UN46K6FA" } }
    ```
    `keyFile` names another path; `bundleId` defaults to `sh.midna.mobile`.
-3. **Restart midna** (`midna service restart`): the key is read at start. Its log says `push  0 phone(s), alerts: both`; a missing or broken key is logged and push stays off. Nothing else stops.
-4. **Open the app on the phone** and allow notifications. It registers its token on every launch and return to the foreground. `midna status` then shows `alerts  push and Telegram · 1 phone for push`, and the app's Settings shows Notifications: On.
-5. **When push has proven itself:** `midna alerts push`.
+3. **Restart midna** (`midna service restart`): the key is read at start. Its log says `push  0 phone(s)`; a missing or broken key is logged and push stays off. Nothing else stops.
+4. **Open the app on the phone** and allow notifications. It registers its token on every launch and return to the foreground. `midna status` then shows `push      1 phone`, and the app's Settings shows Notifications: On.
 
 ## Details
 
@@ -44,7 +37,7 @@ The App Store profile holds only the capabilities the app id had when the profil
 
 ## When notifications don't land
 
-1. `midna status` on the host: `alerts  push and Telegram · 1 phone for push`. "no APNs key" or 0 phones means the host never pushes. The host's log says why for each push that failed (`push: outbox #N reached no phone (…)`).
+1. `midna status` on the host: `push      1 phone`. "not set up (no APNs key)" or 0 phones means the host never pushes. The host's log says why for each push that failed (`push: outbox #N reached no phone (…)`).
 2. The app's Settings → Notifications should say On. "Failed" means the host didn't take the token.
 3. TestFlight builds use the production APNs host. The app says so when it registers. If a token is sent with the wrong environment, Apple answers `BadDeviceToken`; midna then tries the other host once and keeps the one that works.
 4. The phone itself: Settings → Notifications → midna, and Settings → Focus (above).

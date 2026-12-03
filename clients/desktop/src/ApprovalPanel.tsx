@@ -5,8 +5,8 @@ import { Mark } from "./ui";
 
 /**
  * The panel at the top of the display when midna wants to do something on
- * this computer that needs a yes. The same question is in the chat and on
- * Telegram; the first answer anywhere wins, and none in time is no.
+ * this computer that needs a yes. The same question is in the chat; the
+ * first answer anywhere wins, and none in time is no.
  */
 export function ApprovalPanel() {
   const [pending, setPending] = useState<Approval[]>([]);

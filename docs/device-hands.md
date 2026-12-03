@@ -13,10 +13,10 @@ midna lives on the Jetson. To act on Justin's MacBook Air (and later his Arch de
 - **Protocol:** typed commands and results. Every command is signed by the daemon's own key, pinned by the device. Each command runs at most once and is never queued for an offline device. Screenshots and big files travel as attachments, which already exist.
 - **Tools:** a fixed set of `device_*` MCP tools on midna's existing server. Each takes a device name.
 - **Ask mode and the per-capability policy are enforced in the daemon,** not by the harness. Today's harness policy lets every `mcp__midna__*` tool through, so it can't be relied on.
-- **Approvals block and wait** (fork 1, Justin). A gated action shows Allow / Allow for 10 min / Deny in the app on that machine, in chat and on Telegram. The first answer wins, a Telegram yes may allow shell and input too, and no answer within 2 minutes means no.
+- **Approvals block and wait** (fork 1, Justin). A gated action shows Allow / Allow for 10 min / Deny in the app on that machine and in chat. The first answer wins, a yes from the phone may allow shell and input too, and no answer within 2 minutes means no.
 - **Justin's controls:**
   - each capability can be set Off, Ask or On, in the app;
-  - Pause is in the window, the tray, behind a global shortcut, and in a daemon setting reachable from Telegram;
+  - Pause is in the window, the tray, behind a global shortcut, and in a daemon setting reachable from any client;
   - real input from Justin stops midna's input at once.
 - **Audit:** every command, its decision (allowed, approved by whom, denied) and its outcome, in the daemon's database next to the existing `actions` log. The app also shows its own recent list.
 - **macOS signing:** Developer ID ("Developer ID Application: Huiyun Lee (65UN46K6FA)") where the login keychain has it, notarized and stapled; otherwise a stable self-signed identity, "midna dev", made the way ruri makes "ruri dev". `app.ts` signs with it, with the bundle id fixed at `sh.midna.desktop`, so TCC grants survive every update.
@@ -24,7 +24,7 @@ midna lives on the Jetson. To act on Justin's MacBook Air (and later his Arch de
 ## What exists today (and matters here)
 
 - **Devices** (`packages/core/src/devices.ts`): pairing codes, hashed bearer tokens, revocation. The desktop app is already a `desktop` device with its own token. Hands reuse that device and that token: there's no second pairing.
-- **Event stream:** `GET /v1/events` (SSE) carries chat events to every client, the Telegram bridge included, so hands commands must not ride on it. It sends a 25 s keepalive and `MidnaClient.events()` gives up after 60 s of silence.
+- **Event stream:** `GET /v1/events` (SSE) carries chat events to every client, bridges included, so hands commands must not ride on it. It sends a 25 s keepalive and `MidnaClient.events()` gives up after 60 s of silence.
 - **MCP:** `/mcp/:episode`, opened by a per-run `mcpToken` that only the brain's sessions hold. Each request builds a fresh tool server bound to its episode. The `tool()` wrapper writes every call to `actions` (episode, tool, input, time) before running it.
 - **Ask mode:** `brain.ts` denies host tools such as Bash in ask mode, but lets every `mcp__midna__*` tool through; the other harnesses allow `server === "midna"`. Device tools served there would skip ask mode unless they gate themselves, which is why the daemon gates them (Security, below).
 - **Attachments:** `POST /v1/attachments` (any type, up to 100 MB) and `GET /v1/attachments/:id`, both behind the device token. Loose attachments are swept after 24 h, so a screenshot nobody sends cleans itself up.
@@ -171,7 +171,7 @@ The first refusal is returned as text the brain can act on, e.g. "paused by Just
 **Only midna's daemon can drive a device.**
 - **The device opens nothing.** It never listens on a port, registers no URL scheme that runs commands, and exposes no IPC command to its own web view that runs an operation. The web view can only read status, change toggles and pause.
 - **Commands are signed.** The daemon keeps an Ed25519 key in `MIDNA_HOME`. The device pins its public key: at pairing for new devices, and on first hello for devices already paired, with the fingerprint shown in the app. Every command is signed over the connection's nonce and a strictly rising `seq`. A command from anyone else, or a replay from an earlier connection, is refused. This holds whatever the path: makima, its relay, Tailscale or a LAN, encrypted or not.
-- **Only brain sessions can issue commands.** Commands come only from MCP tool calls, which need the per-run `mcpToken`. No `/v1` route lets a client issue one, so the Telegram bridge's token can't drive the Mac. A revoked device is disconnected at once.
+- **Only brain sessions can issue commands.** Commands come only from MCP tool calls, which need the per-run `mcpToken`. No `/v1` route lets a client issue one, so a bridge's token can't drive the Mac. A revoked device is disconnected at once.
 
 **Per-capability toggles.**
 - Each capability is Off, Ask or On, set in the app on that machine. Only the device can turn on what it offers; midna can't.
@@ -192,7 +192,7 @@ This matches today's ask-mode promise ("read anything, ask before acting"). Just
 - **What it is:** a pending approval names the device, the operation and a plain summary ("run `brew upgrade` on MacBook Air", "type 42 characters into Messages").
 - **Where it shows:**
   - on that device, as a non-activating Allow / Allow for 10 min / Deny panel at the top of the display, kept out of screenshots;
-  - in every client, as a question: in chat, and as buttons in Telegram, so Justin can approve from his phone.
+  - in every client, as a question in chat with the answers as buttons, so Justin can approve from his phone.
 - **How it resolves:**
   - the first answer wins, and every other prompt closes;
   - "Allow for 10 min" covers the same capability on the same device, so a click-and-type loop doesn't ask at every step;
@@ -206,7 +206,7 @@ This matches today's ask-mode promise ("read anything, ask before acting"). Just
 **Kill switch and pause.**
 - **Pause:** in the app window, in the tray menu, and behind a global shortcut (⌃⌥⌘P, a registered hotkey, so it needs no Input Monitoring permission).
 - **While paused:** every command is refused, including screenshots. The command in flight is cancelled: its process group killed, its input stopped. Pause survives an app restart until Justin resumes.
-- **Remote pause:** a daemon setting, `hands: "on" | "paused"`, set through `PATCH /v1/settings` from any client, stops every device at once. Justin can do it from Telegram when the Mac is out of reach.
+- **Remote pause:** a daemon setting, `hands: "on" | "paused"`, set through `PATCH /v1/settings` from any client, stops every device at once. Justin can do it from his phone when the Mac is out of reach.
 - **Justin takes over:** before each synthetic input event, the device compares the system's idle time (HIDIdleTime, readable without Input Monitoring) with its own last injection. Input it didn't inject means Justin is using the machine. The command stops with `user_active`, and input pauses for 30 s.
 
 **Files.**
@@ -313,7 +313,7 @@ midna's control must be visible even when the window is hidden, which is most of
   - a non-activating, always-on-top panel that ignores clicks except on Pause;
   - excluded from midna's own screenshots: on macOS, its window sharing type is set to none (verify on macOS 26; otherwise hide it for the instant of capture).
 - **macOS's own indicator:** macOS shows its screen-capture indicator by itself while capturing.
-- **Other clients:** the chat stream's existing `activity` event names the tool, so Telegram and the other clients can show "using MacBook Air" too.
+- **Other clients:** the chat stream's existing `activity` event names the tool, so the other clients can show "using MacBook Air" too.
 
 ## 8. Linux: tenet
 
@@ -345,7 +345,6 @@ The protocol, tools, policy, approvals and audit are OS-agnostic; only the backe
 | Daemon | `HandsHub`: sessions, signing, dispatch, timeouts, cancel, policy and mode gate, approvals. Routes `/v1/hands/*` and `/v1/approvals/*`. The daemon key in `MIDNA_HOME` |
 | Assistant | The `device_*` tools through `ToolContext.hands`; the prompt section; returning images from tools; `attach` taking `att_…` ids; the MCP tool timeout |
 | Clients: desktop | The Rust `hands` module (connection, executor, backends, permissions, pause, overlay, local activity log); the "This computer" screen and tray menu; `scripts/signing.ts`; signing in `app.ts`; `entitlements/app.plist` and `entitlements/sidecar.plist`, `Info.plist` |
-| Clients: Telegram | Approval buttons |
 
 ## 10. Phasing
 
@@ -357,7 +356,7 @@ Each phase is its own release. Each is built and tested against a local throwawa
    - Hello and state reporting, `device_list`, `device_screenshot`, `device_open`, `device_notify`.
    - Toggles, both pauses, the indicator (tray, window, overlay), the locked and asleep states, and the audit table.
    - macOS only.
-2. **Hands.** Pointer and keyboard tools with screenshot-space coordinates and screenshot-after, stopping when Justin takes over, and approvals end to end (device panel, chat, Telegram).
+2. **Hands.** Pointer and keyboard tools with screenshot-space coordinates and screenshot-after, stopping when Justin takes over, and approvals end to end (device panel, chat).
 3. **Reach.** AppleScript and JXA with Automation status per app; clipboard; files wherever Full Disk Access reaches; shell as the user, with process-group kill, output caps and long output as attachments.
 4. **tenet.** The KDE Plasma Wayland backends (section 8): the ScreenCast and RemoteDesktop portals with restore tokens, the readiness screen, and the tray and overlay.
 
@@ -366,7 +365,7 @@ Each phase is its own release. Each is built and tested against a local throwawa
 All six are decided: forks 3, 4 and 6 by midna on 2026-10-19, forks 1, 2 and 5 by Justin on 2026-10-20. `HANDS_POLICY` in `packages/protocol/src/hands.ts` is the one table fork 2 changed.
 
 
-1. **Approvals. Decided: the tool call waits,** and the first answer wins: on the Mac, in chat or on Telegram. A Telegram yes may allow shell and input. The choices are Allow, Allow for 10 min and Deny; no answer within 2 minutes is no.
+1. **Approvals. Decided: the tool call waits,** and the first answer wins: on the Mac or in chat. A yes from the phone may allow shell and input. The choices are Allow, Allow for 10 min and Deny; no answer within 2 minutes is no.
 2. **Defaults. Decided: every capability starts On.** In ask mode, screenshots, file reads and clipboard reads run freely; anything that changes state asks first.
 3. **Transport. Decided: SSE plus POST.** (The alternative was WebSocket: one duplex connection, but new server and client code.)
 4. **Tool shape. Decided: a fixed set of daemon-defined `device_*` tools,** for one audit and gating path and stable descriptions. (The alternative was devices advertising their own MCP tools, tunnelled through the daemon.)

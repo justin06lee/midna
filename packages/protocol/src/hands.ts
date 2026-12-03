@@ -330,14 +330,14 @@ export const APPROVAL_OPTIONS: ReadonlyArray<{ label: string; answer: ApprovalAn
   { label: "Deny", answer: "deny" },
 ];
 
-/** POST /v1/approvals/:id. `client`: where it was answered ("device" for the panel on the machine itself, "desktop", "telegram", …). */
+/** POST /v1/approvals/:id. `client`: where it was answered ("device" for the panel on the machine itself, "desktop", "mobile", …). */
 export const AnswerApproval = z.object({ answer: ApprovalAnswer, client: z.string().trim().min(1).max(40).default("unknown") });
 export type AnswerApproval = z.input<typeof AnswerApproval>;
 
 /**
  * Something midna wants to do on one of the user's computers that needs a
  * yes. The tool call waits; the first answer wins, from the machine itself,
- * the desktop chat or Telegram; none within APPROVAL_TIMEOUT_MS is no. It
+ * or the chat in any of the user's apps; none within APPROVAL_TIMEOUT_MS is no. It
  * also reaches every client as a question in chat (`outboxId`), whose
  * options are APPROVAL_OPTIONS' labels — a reply with one of them answers
  * it and never reaches midna as a message.
@@ -360,7 +360,7 @@ export interface Approval {
   expiresAt: number;
   state: "pending" | "allowed" | "denied" | "expired" | "cancelled";
   answer: ApprovalAnswer | null;
-  /** Who answered (the paired device's name) and where ("telegram", "device", …). */
+  /** Who answered (the paired device's name) and where ("device", "desktop", …). */
   answeredBy: string | null;
   answeredVia: string | null;
   answeredAt: number | null;

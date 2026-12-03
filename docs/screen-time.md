@@ -110,4 +110,4 @@ Each time one of those apps opens, the book opens over it at once. When he reall
 1. **Usage:** coarse minutes go to midna, for the morning and evening check-ins.
 2. **Control:** midna holds the rules and the phone fetches them. Shields go up any time; a lift needs his stated reason.
 3. **Getting it onto the phone:** build 8 shipped the notification fix without Screen Time. Huiyun Lee asks Apple for Family Controls (above). Until then, the Shortcuts automation.
-4. **Notifications:** replies to what was said on the Mac or Telegram don't ring the phone for now.
+4. **Notifications:** replies to what was said on the Mac don't ring the phone for now.

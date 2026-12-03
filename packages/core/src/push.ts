@@ -81,7 +81,7 @@ export class Push {
     return (this.db.query("SELECT COUNT(*) AS n FROM push_sends WHERE at > $since AND state IN ('pending', 'sent')").get({ since }) as { n: number }).n;
   }
 
-  /** What became of an alert's push; null when none was recorded (Telegram-only, or before 0.12). */
+  /** What became of an alert's push; null when none was recorded (no push was tried, or before 0.12). */
   outcome(outboxId: number, now = Date.now()): { state: PushState; detail: string | null } | null {
     const row = this.db.query("SELECT state, detail, at FROM push_sends WHERE outbox_id = $id").get({ id: outboxId }) as
       | { state: PushState; detail: string | null; at: number }

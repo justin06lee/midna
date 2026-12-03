@@ -1,7 +1,7 @@
 /**
  * The midna wire protocol — the one contract every client speaks.
  *
- * The desktop app, the CLI, the Telegram bridge and any future mobile app are
+ * The desktop app, the phone app, the CLI and any other bridge are
  * all clients of this API and nothing else. No client gets a side door into
  * the daemon, which is what keeps any one of them deletable.
  */
@@ -95,21 +95,13 @@ export type OutboxItem = z.infer<typeof OutboxItem>;
 /**
  * Whether an outbox item is an alert: reminders, messages midna sends on its
  * own (message_user, ask_user) and anything urgent or normal. A reply to the
- * chat (kind "message") and anything fyi stay in the app. Telegram's alerts
- * mode and push notifications carry alerts.
+ * chat (kind "message") and anything fyi stay in the app. Push notifications
+ * carry alerts.
  */
 export function isAlert(item: Pick<OutboxItem, "kind" | "priority">): boolean {
   if (item.priority === "fyi") return false;
   return item.kind !== "message";
 }
-
-/**
- * Where alerts go. "telegram": Telegram only. "both": a push to each phone
- * and Telegram. "push": a push, and Telegram only when no push got through
- * (none set up, no phone registered, or Apple refused it). From 0.13.
- */
-export const AlertChannel = z.enum(["telegram", "both", "push"]);
-export type AlertChannel = z.infer<typeof AlertChannel>;
 
 /**
  * How midna reaches the user: through its apps ("app": the stream, and a push
@@ -140,14 +132,6 @@ export type PushRegistration = z.infer<typeof PushRegistration>;
 /** What became of an alert's push: "pending" while Apple hasn't answered, "none" when nothing was tried. */
 export type PushState = "pending" | "sent" | "failed" | "none";
 
-/** How an outbox item is being delivered, for a bridge deciding whether it should send it too. From 0.13. */
-export interface Delivery {
-  channel: AlertChannel;
-  push: PushState;
-  /** Whether bridges (Telegram) deliver it: always for "telegram" and "both", for "push" only when its push failed. */
-  bridges: boolean;
-}
-
 /** Live events on GET /v1/events. Only `outbox` events carry a replay id. */
 export type StreamEvent =
   | { type: "outbox"; item: OutboxItem }
@@ -168,7 +152,7 @@ export const ReplyFallback = z.object({
 export type ReplyFallback = z.infer<typeof ReplyFallback>;
 
 /**
- * A native reply (Telegram's "reply") to an earlier line: which one, and the
+ * A native reply (a client's "reply to this") to an earlier line: which one, and the
  * part of it the user highlighted. Separate from `replyTo`, which answers a
  * question. An id that doesn't resolve leaves the fallback, or no link; it
  * never fails the message. 0.10.1+.
@@ -204,7 +188,7 @@ export const SendMessage = z
     /** May be empty when the message is only attachments. */
     text: z.string(),
     conversationId: z.string().optional(),
-    /** Which client this came from ("telegram", "desktop", "cli", …). */
+    /** Which client this came from ("desktop", "mobile", "cli", "imsg", …). */
     client: z.string().default("unknown"),
     /** The outbox question this answers, when it answers one. */
     replyTo: z.number().optional(),
@@ -418,14 +402,14 @@ export interface BrainModel {
   default?: boolean;
 }
 
-/** A bridge to somewhere else (Telegram today). */
+/** A bridge to somewhere else: a separate process, launched by the daemon, that speaks this API. */
 export interface BridgeInfo { name: string; enabled: boolean }
 export interface BridgeSetupResult {
   /** What the user does next, in a sentence or two. */
   instructions: string;
-  /** Where to do it, e.g. the bot's t.me link. */
+  /** Where to do it, e.g. a link to open. */
   link?: string;
-  /** What to send there, e.g. "/start K7QF2M". */
+  /** What to send there, e.g. a pairing code. */
   code?: string;
 }
 
@@ -465,8 +449,6 @@ export interface Status {
   activeAccount?: Account;
   /** The email each account is signed in as on the host, null when it isn't. After 0.13.2. */
   accounts?: Record<Account, string | null>;
-  /** Where alerts go. From 0.13. */
-  alerts?: AlertChannel;
   /** Push notifications: whether the host has an APNs key, and how many phones are registered. From 0.13. */
   push?: { configured: boolean; phones: number };
   /** Whether the host keeps the user's ledger (King of Greed), which GET /v1/ledger reads. After 0.13.10. */
@@ -517,8 +499,6 @@ export const SettingsPatch = z.object({
   quietHours: z.object({ start: z.string(), end: z.string() }).nullable().optional(),
   /** "paused" stops every device's hands at once, whatever each app says. */
   hands: z.enum(["on", "paused"]).optional(),
-  /** Where alerts go: Telegram, push and Telegram, or push with Telegram as its fallback. */
-  alerts: AlertChannel.optional(),
   /** How midna reaches the user: its apps, or iMessage ("imsg" needs config.json's imsg). */
   delivery: DeliveryMode.optional(),
 });
@@ -712,13 +692,6 @@ export class MidnaClient {
   /** Released outbox items after stream position `since`. */
   outbox(since = 0): Promise<OutboxItem[]> {
     return this.call("GET", `/v1/outbox?since=${since}`);
-  }
-  /**
-   * How an outbox item is being delivered. While its push waits on Apple, the
-   * daemon holds the answer up to `waitMs` (at most 15 s). From 0.13.
-   */
-  delivery(outboxId: number, waitMs = 0, signal?: AbortSignal): Promise<Delivery> {
-    return this.call("GET", `/v1/outbox/${outboxId}/delivery?wait=${waitMs}`, undefined, signal, undefined, REQUEST_TIMEOUT_MS + waitMs);
   }
   /** Register this phone for push notifications; again whenever the token may have changed. From 0.13. */
   registerPush(reg: PushRegistration): Promise<{ ok: true }> {

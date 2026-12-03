@@ -115,7 +115,7 @@ describe("operations", () => {
 describe("approvals", () => {
   test("offer allow, allow for 10 min and deny, and an answer says where it came from", () => {
     expect(APPROVAL_OPTIONS.map((o) => o.answer)).toEqual(["allow", "allow_10_min", "deny"]);
-    expect(AnswerApproval.parse({ answer: "allow_10_min", client: "telegram" })).toEqual({ answer: "allow_10_min", client: "telegram" });
+    expect(AnswerApproval.parse({ answer: "allow_10_min", client: "mobile" })).toEqual({ answer: "allow_10_min", client: "mobile" });
     expect(AnswerApproval.parse({ answer: "deny" })).toEqual({ answer: "deny", client: "unknown" });
     expect(AnswerApproval.safeParse({ answer: "maybe" }).success).toBe(false);
   });

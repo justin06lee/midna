@@ -71,4 +71,4 @@ These are midna's own MCP tools, so every brain behind yagami has them. Hermes (
 | `POST /v1/location/token` | the phone | `{ deviceId, token }` |
 | `GET/POST /v1/places`, `PATCH/DELETE /v1/places/:id` | desktop, phone, CLI, host | |
 
-Bridges (Telegram, Hermes) get 403 on every one of them.
+Bridges (Hermes) get 403 on every one of them.
