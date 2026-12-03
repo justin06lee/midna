@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +10,6 @@ import {
   HEAD_SQL,
   ImsgBridge,
   PRESENCE_APPLESCRIPT,
-  PRESENCE_PATH,
-  PRESENCE_SCRIPT,
   appleDate,
   decodeAttributedBody,
   filesSql,
@@ -20,7 +18,7 @@ import {
   normalizeHandle,
   parseModeCommand,
   parseRows,
-  presenceCommand,
+  presenceScript,
   renderImsg,
   rowsSql,
   sendScript,
@@ -218,17 +216,18 @@ class FakeMac {
   /** Make the next commands fail, the way the hub says a Mac is offline. */
   failing: string | null = null;
   shellExit: { exit: number; stderr: string } | null = null;
-  /** How the presence script answers; a 127 once is a script that isn't there. */
-  presenceExits: number[] = [];
+  /** How the next presence steps answer: what the script returned, or an error from it; then as they would. */
+  presence: Array<string | Error> = [];
   devices = () => [MAC];
   run = async (req: HandsRequest): Promise<HandsOutcome> => {
     this.calls.push(req);
     if (this.failing) return { ok: false, code: "offline", message: this.failing };
     const ok = (data: unknown, attachments: HandsOutcome extends infer O ? (O extends { ok: true; attachments: infer A } ? A : never) : never = []): HandsOutcome => ({ ok: true, device: { id: MAC.id, name: MAC.name }, commandId: "cmd_x", data, attachments, ms: 1 });
     const command = String(req.args.command ?? "");
-    if (req.op === "shell" && command.includes("imsg-presence.sh")) {
-      const exit = this.presenceExits.shift() ?? 0;
-      return ok({ exit, stdout: exit ? "" : "ok\n", stderr: exit ? "the message box isn't focused; did nothing" : "", truncated: false });
+    const step = presenceStep(req);
+    if (step) {
+      const r = this.presence.shift() ?? { peek: "shown", type: "typed", untype: "untyped", clear: "cleared" }[step];
+      return r instanceof Error ? { ok: false, code: "failed", message: r.message } : ok({ result: r });
     }
     if (req.op === "shell" && this.shellExit) return ok({ ...this.shellExit, stdout: "", truncated: false });
     if (req.op === "shell") {
@@ -240,16 +239,15 @@ class FakeMac {
     if (req.op === "file_read") return ok({ path: req.args.path, size: 3, text: null }, [store.attachments.add({ data: new Uint8Array([0xff, 0xd8, 0xff]), name: "IMG_0001.jpeg" })]);
     return ok(req.op === "script" ? { result: "sent" } : { bytes: 3 });
   };
-  sends = () => this.calls.filter((c) => c.op === "script").map((c) => String(c.args.source));
-  /** What the Mac was asked, in short: "start", "stop", "peek", "write" (the script), "send", "read". */
-  steps = () =>
-    this.calls.map((c) => {
-      const cmd = String(c.args.command ?? "");
-      if (c.op === "file_write" && c.args.path === PRESENCE_PATH) return "write";
-      if (c.op === "script") return "send";
-      if (c.op === "shell" && cmd.includes("imsg-presence.sh")) return /imsg-presence\.sh" (\w+)/.exec(cmd)![1]!;
-      return c.op === "shell" ? "read" : c.op;
-    });
+  sends = () => this.calls.filter((c) => c.op === "script" && !presenceStep(c)).map((c) => String(c.args.source));
+  /** What the Mac was asked, in short: a presence step ("type", "untype", "clear", "peek"), "send", "read". */
+  steps = () => this.calls.map((c) => presenceStep(c) ?? (c.op === "script" ? "send" : c.op === "shell" ? "read" : c.op));
+}
+
+/** The presence action a hands command runs, if it is one. */
+function presenceStep(req: HandsRequest): string | null {
+  if (req.op !== "script") return null;
+  return /^\treturn my main\("(\w+)"/m.exec(String(req.args.source))?.[1] ?? null;
 }
 
 let store: Store;
@@ -260,7 +258,7 @@ let received: Array<{ text: string; client: string; replyTo?: number; attachment
 let approved: Array<{ replyTo: number; text: string }>;
 let approvals: Set<number>;
 
-function setup(config: Parameters<typeof loadImsg>[0] | null = { device: "dev_mac", to: JUSTIN_PHONE, from: [JUSTIN_PHONE, JUSTIN_EMAIL] }) {
+function setup(config: Parameters<typeof loadImsg>[0] | null = { device: "dev_mac", to: JUSTIN_PHONE, from: [JUSTIN_PHONE, JUSTIN_EMAIL] }, pace = { typingHoldMs: 60_000, typingGapMs: 60_000 }) {
   store = Store.open(join(tmp("store"), "midna.db"));
   store.updateSettings({ quietHours: null });
   mac = new FakeMac();
@@ -273,6 +271,7 @@ function setup(config: Parameters<typeof loadImsg>[0] | null = { device: "dev_ma
     hands: mac,
     config: config ? loadImsg(config) : null,
     waitS: 0,
+    ...pace,
     inlets: {
       receive: (m) => {
         received.push(m);
@@ -488,38 +487,35 @@ describe("the bridge: in", () => {
 });
 
 describe("presence: the script", () => {
-  test("acts on the one handle, quoted; start says how long at most", () => {
-    expect(presenceCommand("start", "+821012345678", 600)).toBe(`/usr/bin/nice -n 5 /bin/sh "$HOME/Library/Application Support/midna/imsg-presence.sh" start '+821012345678' 600`);
-    expect(presenceCommand("stop", "o'neil@example.com")).toEndWith(`stop 'o'\\''neil@example.com'`);
-    expect(presenceCommand("status", "x")).toEndWith("imsg-presence.sh\" status");
+  test("is one AppleScript for the app's script capability, its arguments AppleScript strings", () => {
+    const s = presenceScript("type", "o\"neil\\@example.com", ["o\"neil\\@example.com", "+821012345678", "a,b"], 30);
+    expect(s.startsWith(PRESENCE_APPLESCRIPT)).toBe(true);
+    expect(s).toEndWith(`on run\n\treturn my main("type", "o\\"neil\\\\@example.com", "+821012345678", 30)\nend run\n`);
+    // Read only waits for nothing: no idle check, the user's other handles still told.
+    expect(presenceScript("peek", "+821012345678")).toContain(`return my main("peek", "+821012345678", "", 0)`);
+    expect(presenceScript("clear", "x", [], -3.5)).toContain(`return my main("clear", "x", "", 0)`);
   });
 
-  test("is a valid sh script, its AppleScript inline", () => {
-    const r = Bun.spawnSync(["sh", "-n"], { stdin: new TextEncoder().encode(PRESENCE_SCRIPT) });
-    expect(r.exitCode).toBe(0);
-    expect(PRESENCE_SCRIPT).toContain(PRESENCE_APPLESCRIPT);
-    // The shell's own ${…} survive the template; nothing of TypeScript's is left in it.
-    expect(PRESENCE_SCRIPT).toContain("HOLD=${MIDNA_TYPING_HOLD:-5}");
-    expect(PRESENCE_SCRIPT).not.toMatch(/undefined|\[object /);
-  });
-
-  test("never presses Return, and checks the conversation before any key", () => {
+  test("never presses Return, types only its marker, and checks the conversation before any key", () => {
     // Return is key code 36, keypad Enter 76; the only keys are the marker, Delete (51) and ⌘A.
     expect(PRESENCE_APPLESCRIPT).not.toMatch(/key code (36|76)\b|keystroke return|keystroke (linefeed|"\\[rn]")|\bsend\b/i);
     expect([...PRESENCE_APPLESCRIPT.matchAll(/key code (\d+)/g)].map((m) => m[1])).toEqual(["51", "51"]);
-    const run = PRESENCE_APPLESCRIPT.slice(0, PRESENCE_APPLESCRIPT.indexOf("end run"));
-    const firstKey = run.search(/keystroke|key code/);
-    expect(run.indexOf("my convName(h)")).toBeLessThan(firstKey);
-    expect(run.indexOf("my inFront(n)")).toBeLessThan(firstKey);
-    expect(run.indexOf("my composeBox(n)")).toBeLessThan(firstKey);
-    // Someone at the Mac: no typing that round.
-    expect(PRESENCE_SCRIPT).toContain("HIDIdleTime");
-    expect(PRESENCE_SCRIPT).toContain("if user_active; then");
+    expect([...PRESENCE_APPLESCRIPT.matchAll(/keystroke (.+)/g)].map((m) => m[1])).toEqual(["marker", `"a" using command down`]);
+    expect(PRESENCE_APPLESCRIPT).toContain(`set marker to "."`);
+    const main = PRESENCE_APPLESCRIPT.slice(0, PRESENCE_APPLESCRIPT.indexOf("end main"));
+    const firstKey = main.search(/keystroke|key code/);
+    expect(main.indexOf("my convName(h, same)")).toBeGreaterThan(-1);
+    expect(main.indexOf("my convName(h, same)")).toBeLessThan(firstKey);
+    expect(main.indexOf("my inFront(n)")).toBeLessThan(firstKey);
+    expect(main.indexOf("my composeBox(n)")).toBeLessThan(firstKey);
+    // Someone at the Mac: no typing that round, and the conversation isn't even opened.
+    expect(PRESENCE_APPLESCRIPT).toContain("HIDIdleTime");
+    expect(main.indexOf(`if my idleSeconds() < quiet then return "busy"`)).toBeLessThan(main.indexOf("my convName(h, same)"));
   });
 });
 
 describe("presence: the bubble", () => {
-  const typing = { device: "dev_mac", to: JUSTIN_PHONE, from: [JUSTIN_PHONE], typing: true, readReceipts: true };
+  const typing = { device: "dev_mac", to: JUSTIN_PHONE, from: [JUSTIN_PHONE, JUSTIN_EMAIL], typing: true, readReceipts: true };
   /** The user texted, and midna's turn on it began. */
   const texted = (text = "are you there?") => {
     store.log.addMessage({ conversationId: MAIN, role: "user", text, client: IMSG_CLIENT, seen: false });
@@ -527,39 +523,92 @@ describe("presence: the bubble", () => {
   };
   const ended = () => store.bus.emit({ type: "status", conversationId: MAIN, state: "idle" });
   const reply = (text = "Here.") => store.say({ kind: "message", conversationId: MAIN, text }, { client: "chat", seenByBrain: true });
+  const until = async (ok: () => boolean, ms = 3_000) => {
+    const end = Date.now() + ms;
+    while (!ok() && Date.now() < end) await Bun.sleep(5);
+    expect(ok()).toBe(true);
+  };
 
   beforeEach(() => {
     setup(typing);
     store.updateSettings({ delivery: "imsg" });
   });
+  afterEach(() => bridge.stop());
 
-  test("a turn on a text starts it; the answer stops it, then goes; the turn's end asks nothing more", async () => {
+  test("a turn on a text types; the answer empties the box, then goes; the turn's end asks nothing more", async () => {
     texted();
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start"]);
-    expect(mac.calls[0]!.args).toMatchObject({ path: PRESENCE_PATH, text: PRESENCE_SCRIPT, mode: "overwrite" });
-    expect(String(mac.calls[1]!.args.command)).toContain(`start '${JUSTIN_PHONE}' 600`);
-    expect(mac.calls[1]).toMatchObject({ device: "dev_mac", system: true });
+    expect(mac.steps()).toEqual(["type"]);
+    // Every step is the app's own script capability (it holds Accessibility): never a shell.
+    expect(mac.calls[0]).toMatchObject({ device: "dev_mac", op: "script", system: true, args: { language: "applescript" } });
+    expect(String(mac.calls[0]!.args.source)).toContain(`return my main("type", "${JUSTIN_PHONE}", "${JUSTIN_EMAIL}", 30)`);
     expect(bridge.typing).toBe(true);
     reply();
     ended();
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start", "stop", "send"]);
-    expect(String(mac.calls[2]!.args.command)).toContain(`stop '${JUSTIN_PHONE}'`);
+    expect(mac.steps()).toEqual(["type", "clear", "send"]);
     expect(bridge.typing).toBe(false);
+  });
+
+  test("the loop: type, hold, untype, gap, again; a send waits for the step and empties the box first", async () => {
+    setup(typing, { typingHoldMs: 30, typingGapMs: 10 });
+    store.updateSettings({ delivery: "imsg" });
+    texted();
+    await until(() => mac.steps().length >= 4);
+    expect(mac.steps().slice(0, 4)).toEqual(["type", "untype", "type", "untype"]);
+    // The second type, right after midna's own keys, doesn't take them for someone at the Mac.
+    expect(String(mac.calls[2]!.args.source)).toMatch(/, 0\)\nend run/);
+    reply();
+    ended();
+    await bridge.idle();
+    const s = mac.steps();
+    expect(s.at(-1)).toBe("send");
+    // Whatever the loop was at, the box is empty before the send: a clear after its last type, or its untype.
+    const beforeSend = s.slice(0, -1).filter((x) => x === "type" || x === "untype" || x === "clear");
+    expect(["untype", "clear"]).toContain(beforeSend.at(-1)!);
+    const n = mac.calls.length;
+    await Bun.sleep(80);
+    expect(mac.calls.length).toBe(n);
+  });
+
+  test("ends by itself after typingMaxS, the box left empty", async () => {
+    setup({ ...typing, typingMaxS: 1 }, { typingHoldMs: 200, typingGapMs: 200 });
+    store.updateSettings({ delivery: "imsg" });
+    texted();
+    await bridge.idle();
+    expect(bridge.typing).toBe(true);
+    await until(() => !bridge.typing, 3_000);
+    const n = mac.calls.length;
+    expect(mac.steps().at(-1)).toBe("untype");
+    await Bun.sleep(500);
+    expect(mac.calls.length).toBe(n);
+  });
+
+  test("someone at the Mac: no key that round, said once; the box isn't touched after", async () => {
+    setup(typing, { typingHoldMs: 10, typingGapMs: 10 });
+    store.updateSettings({ delivery: "imsg" });
+    mac.presence = ["busy", "busy", "busy"];
+    texted();
+    await until(() => mac.steps().length >= 4);
+    expect(mac.steps().slice(0, 4)).toEqual(["type", "type", "type", "type"]);
+    reply();
+    ended();
+    await bridge.idle();
+    // The fourth type went in; whatever came after, no clear is owed unless a marker may be there.
+    expect(mac.steps().at(-1)).toBe("send");
   });
 
   test("a turn that ends without an answer (failed, or interrupted with nothing after) stops it", async () => {
     texted();
     ended();
     await bridge.idle();
-    // The turn was over before the start went: nothing at all.
+    // The turn was over before the first step went: nothing at all.
     expect(mac.steps()).toEqual([]);
     texted();
     await bridge.idle();
     ended();
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start", "stop"]);
+    expect(mac.steps()).toEqual(["type", "clear"]);
   });
 
   test("an interrupted turn's next one keeps the one bubble; a word mid-turn hides it while it goes", async () => {
@@ -567,27 +616,28 @@ describe("presence: the bubble", () => {
     await bridge.idle();
     texted("wait, one more thing");
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start"]);
-    // message_user mid-turn: stop, send, and the bubble again while the answer is still to come.
+    expect(mac.steps()).toEqual(["type"]);
+    // message_user mid-turn: empty the box, send, and the bubble again while the answer is still to come.
     reply("Looking now…");
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start", "stop", "send", "start"]);
+    expect(mac.steps()).toEqual(["type", "clear", "send", "type"]);
     reply("Found it.");
     ended();
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start", "stop", "send", "start", "stop", "send"]);
+    expect(mac.steps()).toEqual(["type", "clear", "send", "type", "clear", "send"]);
   });
 
-  test("an error said for a failed turn goes after the stop too", async () => {
+  test("an error said for a failed turn goes after the clear too", async () => {
     texted();
     await bridge.idle();
     store.say({ kind: "message", conversationId: MAIN, text: "I couldn't finish that — …" }, { client: "error", seenByBrain: false });
     ended();
     await bridge.idle();
-    expect(mac.steps()).toEqual(["write", "start", "stop", "send"]);
+    expect(mac.steps()).toEqual(["type", "clear", "send"]);
   });
 
   test("nothing while typing is off, while delivery is the app, or for a turn on what wasn't a text", async () => {
+    await bridge.stop();
     setup({ ...typing, typing: false });
     store.updateSettings({ delivery: "imsg" });
     texted();
@@ -619,24 +669,48 @@ describe("presence: the bubble", () => {
     expect(mac.steps()).toEqual([]);
   });
 
-  test("a script that isn't on the Mac is written again; one that fails changes nothing else", async () => {
-    texted();
-    await bridge.idle();
-    mac.presenceExits = [127, 1];
-    reply();
-    ended();
-    await bridge.idle();
-    // stop: 127, written again, stop again (fails, said); the answer goes all the same.
-    expect(mac.steps()).toEqual(["write", "start", "stop", "write", "stop", "send"]);
-    expect(store.imsg.outcome(store.outbox.since(0).at(-1)!.id)?.state).toBe("sent");
-    expect(toApp).toEqual([]);
+  test("a step that fails changes nothing else: said once, the answer goes all the same", async () => {
+    const errors: string[] = [];
+    const error = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+    try {
+      setup(typing, { typingHoldMs: 10, typingGapMs: 10 });
+      store.updateSettings({ delivery: "imsg" });
+      const refused = new Error("the message box of the conversation with +82 isn't focused; did nothing");
+      mac.presence = [refused, refused, refused];
+      texted();
+      await until(() => mac.steps().length >= 3);
+      reply();
+      ended();
+      await bridge.idle();
+      // Refused before any key: nothing of midna's in the box, nothing to empty.
+      expect(mac.steps().slice(0, 3)).toEqual(["type", "type", "type"]);
+      expect(mac.steps().at(-1)).toBe("send");
+      expect(errors.filter((e) => e.includes("isn't focused"))).toHaveLength(1);
+      expect(store.imsg.outcome(store.outbox.since(0).at(-1)!.id)?.state).toBe("sent");
+      expect(toApp).toEqual([]);
+
+      // A clear that fails before a send: the send goes anyway.
+      setup(typing);
+      store.updateSettings({ delivery: "imsg" });
+      texted();
+      await bridge.idle();
+      mac.presence = [new Error("couldn't empty the message box")];
+      reply();
+      await bridge.idle();
+      expect(mac.steps().slice(0, 3)).toEqual(["type", "clear", "send"]);
+      expect(store.imsg.outcome(store.outbox.since(0).at(-1)!.id)?.state).toBe("sent");
+    } finally {
+      console.error = error;
+    }
   });
 
   test("midna stopping takes the bubble down", async () => {
     texted();
     await bridge.idle();
     await bridge.stop();
-    expect(mac.steps()).toEqual(["write", "start", "stop"]);
+    expect(mac.steps()).toEqual(["type", "clear"]);
+    expect(bridge.typing).toBe(false);
   });
 });
 
@@ -646,8 +720,8 @@ describe("presence: Read", () => {
     store.setState("imsg:cursor", 0);
     await bridge.readOnce();
     await bridge.idle();
-    expect(mac.steps().filter((s) => s !== "read" && s !== "file_read")).toEqual(["write", "peek"]);
-    expect(String(mac.calls.find((c) => String(c.args.command).includes("peek"))!.args.command)).toContain(`peek '${JUSTIN_PHONE}'`);
+    expect(mac.steps().filter((s) => s !== "read" && s !== "file_read")).toEqual(["peek"]);
+    expect(mac.calls.find((c) => presenceStep(c) === "peek")).toMatchObject({ op: "script", args: { language: "applescript" } });
     // Nothing new: nothing.
     const n = mac.calls.length;
     await bridge.readOnce();
@@ -661,7 +735,6 @@ describe("presence: Read", () => {
     await bridge.readOnce();
     await bridge.idle();
     expect(mac.steps()).not.toContain("peek");
-    expect(mac.steps()).not.toContain("write");
   });
 });
 

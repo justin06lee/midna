@@ -30,4 +30,4 @@ export {
   type ImsgConfig,
   type ImsgInbound,
 } from "./imsg.ts";
-export { PRESENCE_APPLESCRIPT, PRESENCE_PATH, PRESENCE_SCRIPT, presenceCommand } from "./imsg-presence.ts";
+export { PRESENCE_APPLESCRIPT, presenceScript, type PresenceAction } from "./imsg-presence.ts";
