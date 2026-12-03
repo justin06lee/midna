@@ -219,11 +219,12 @@ export function queryCommand(sql: string): string {
 
 /**
  * Wait on the Mac for the user's next messages: read every `everyS`
- * seconds, and answer as soon as there are any, or after `waitS` with none.
+ * seconds (one: Read follows a text by a second or two), and answer as soon
+ * as there are any, or after `waitS` with none.
  * One command a wait rather than one a read keeps the hands' audit log to a
  * few lines an hour.
  */
-export function watchCommand(cursor: number, from: string[], waitS: number, everyS = 2): string {
+export function watchCommand(cursor: number, from: string[], waitS: number, everyS = 1): string {
   return [
     `q=${shq(rowsSql(cursor, from))}`,
     `end=$((SECONDS+${Math.max(0, Math.floor(waitS))}))`,
@@ -374,6 +375,8 @@ export class ImsgBridge {
   private readonly holdMs: number;
   private readonly gapMs: number;
   private presenceError: string | null = null;
+  /** Said once while the Mac stays idle through peek's key: Messages marks nothing Read then. */
+  private unread = false;
 
   constructor(opts: ImsgOptions) {
     this.store = opts.store;
@@ -553,6 +556,20 @@ export class ImsgBridge {
     this.lastKeyAt = Date.now();
   }
 
+  /**
+   * Read: the conversation to the front. Messages marks nothing Read on a Mac
+   * that isn't in use (no key or mouse event for 30 s), so the step taps
+   * Shift first on one that isn't: "woke" when that counted, "idle" when it
+   * didn't, and the texts stay unread.
+   */
+  private async peek(): Promise<void> {
+    const r = await this.presence("peek");
+    // The tap is midna's own key, not someone at the Mac: the bubble's next round types. A step cut off may have tapped too.
+    if (r !== "shown") this.lastKeyAt = Date.now();
+    if (r === "idle" && !this.unread) console.error(`[midna] imsg: the Mac (${this.config!.device}) still counts as idle after midna's key; Messages won't mark texts Read`);
+    if (r !== null) this.unread = r === "idle";
+  }
+
   /** fn after everything queued before it (sends, other steps); never two steps on the Mac at once. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const p = this.queue.then(fn);
@@ -707,7 +724,7 @@ export class ImsgBridge {
     // Read: bring the conversation in front on every new text, even while the bubble
     // shows. Messages only marks a text Read when it lands while the chat is in front,
     // and the bubble's start can race the text in, so never skip this.
-    if (rows.length && c.readReceipts) this.queue = this.queue.then(() => this.presence("peek").then(() => {}));
+    if (rows.length && c.readReceipts) this.queue = this.queue.then(() => this.peek());
     for (const row of rows) {
       if (this.stopping.signal.aborted) break;
       await this.take(row);

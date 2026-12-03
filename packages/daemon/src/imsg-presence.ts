@@ -10,7 +10,8 @@
  * steps (imsg.ts); each one is PRESENCE_APPLESCRIPT with a `run` handler that
  * calls `main` with its arguments as AppleScript strings (presenceScript):
  *
- *   peek     brings the conversation to the front (Read)
+ *   peek     brings the conversation to the front (Read), on a Mac that
+ *            counts as in use: a bare Shift tap first when it doesn't
  *   type     the marker into its empty box (unless someone is at the Mac)
  *   untype   deletes the markers, only them
  *   clear    empties the box
@@ -20,7 +21,15 @@
  * front window named as that handle's participant, no other participant or
  * group of that name, and the focused element a text box in that window.
  * When any check fails, the step does nothing. Return is never pressed:
- * the only keys are the marker character, Delete, and ⌘A in the box.
+ * the only keys are the marker character, Delete, and ⌘A in the box, and
+ * peek's bare Shift, which types nothing wherever it lands.
+ *
+ * Read needs that Shift. Messages marks a text Read when its conversation
+ * gains focus (or as the text lands in a front one), but only while the Mac
+ * is in use: ChatKit's CKApplicationState isIdle refuses once the last key
+ * or mouse event is over 30 s old ("MarkAsRead - isSafe NO … isActive NO" in
+ * Messages' log), and nothing asks again when a key comes later. A Mac that
+ * is midna's alone is always that idle when a first text arrives.
  */
 
 /** A string as an AppleScript literal. */
@@ -46,7 +55,9 @@ end run
 
 /**
  * The handlers every step is made of: `main(act, h, same, quiet)`.
- * Actions: peek (the conversation in front), type (the marker into an empty
+ * Actions: peek (the conversation in front: "shown", "woke" when it took a
+ * Shift tap to make the Mac count as in use, "idle" when the tap didn't and
+ * Messages won't mark Read), type (the marker into an empty
  * box; "busy" when someone used the Mac fewer than quiet seconds ago), untype
  * (delete the markers, only them), clear (empty the box).
  */
@@ -56,6 +67,9 @@ export const PRESENCE_APPLESCRIPT = String.raw`on main(act, h, same, quiet)
 		if my idleSeconds() < quiet then return "busy"
 	end if
 	set n to my convName(h, same)
+	set woke to "awake"
+	-- Before the focus gain: Messages asks whether the Mac is in use at that moment.
+	if act is "peek" then set woke to my nudge()
 	set wasFront to my inFront(n)
 	if not wasFront then
 		if act is "untype" then error "midna's conversation isn't in front; left it"
@@ -71,7 +85,8 @@ export const PRESENCE_APPLESCRIPT = String.raw`on main(act, h, same, quiet)
 			tell application "Messages" to activate
 			if not my waitFront(n, 5) then error "couldn't bring the conversation with " & h & " back to the front"
 		end if
-		return "shown"
+		if woke is "awake" then return "shown"
+		return woke
 	end if
 	set f to my composeBox(n)
 	if f is missing value then error "the message box of the conversation with " & h & " isn't focused; did nothing"
@@ -112,6 +127,17 @@ on idleSeconds()
 		return 1000000
 	end try
 end idleSeconds
+
+-- Messages marks texts Read only on a Mac in use: its last key or mouse event under 30 s ago. A bare Shift tap is one, and types nothing. "awake" when none was needed (someone, or midna's typing, was just there), "woke" when the tap counted, "idle" when it didn't.
+on nudge()
+	if my idleSeconds() < 20 then return "awake"
+	tell application "System Events" to key code 56
+	-- The idle clock Messages reads takes the tap about half a second later.
+	delay 1
+	set i to my idleSeconds()
+	if i >= 20 and i < 1000000 then return "idle"
+	return "woke"
+end nudge
 
 -- The name Messages gives the one-to-one conversation with h, which its window shows; an error when another conversation could show it too, unless that one is with another of the user's own handles (same: comma-separated).
 on convName(h, same)
