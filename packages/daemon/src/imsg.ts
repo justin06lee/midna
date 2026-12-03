@@ -704,8 +704,10 @@ export class ImsgBridge {
       cursor = head;
     }
     const rows = parseRows(await this.shell(watchCommand(cursor, c.from, waitS), (waitS + 30) * 1000));
-    // Read: the conversation in front for a moment (while the bubble shows, it is already).
-    if (rows.length && c.readReceipts && !this.typingOn) this.queue = this.queue.then(() => (this.typingOn ? undefined : this.presence("peek").then(() => {})));
+    // Read: bring the conversation in front on every new text, even while the bubble
+    // shows. Messages only marks a text Read when it lands while the chat is in front,
+    // and the bubble's start can race the text in, so never skip this.
+    if (rows.length && c.readReceipts) this.queue = this.queue.then(() => this.presence("peek").then(() => {}));
     for (const row of rows) {
       if (this.stopping.signal.aborted) break;
       await this.take(row);
