@@ -26,6 +26,7 @@ import {
   wantsImsg,
   watchCommand,
 } from "../src/index.ts";
+import { asString } from "../src/imsg-presence.ts";
 import { wantsPush } from "../src/push.ts";
 import { AT, BODY_HEAD_HEX, HELLO_BODY_HEX, JUSTIN_EMAIL, JUSTIN_PHONE, LONG, attributedBody, chatDb } from "./fixtures/chatdb.ts";
 
@@ -203,6 +204,8 @@ describe("chat.db", () => {
     expect(cmd).toContain("'\\''o'\\'''\\''brien@example.com'\\''");
     expect(cmd).toContain("end=$((SECONDS+540))");
     expect(cmd).toContain("/usr/bin/sqlite3 -readonly -json");
+    // Every second: Read follows a text by a second or two.
+    expect(cmd).toContain("\n  sleep 1\n");
   });
 });
 
@@ -497,9 +500,9 @@ describe("presence: the script", () => {
   });
 
   test("never presses Return, types only its marker, and checks the conversation before any key", () => {
-    // Return is key code 36, keypad Enter 76; the only keys are the marker, Delete (51) and ⌘A.
+    // Return is key code 36, keypad Enter 76; the only keys are the marker, Delete (51), ⌘A, and peek's bare Shift (56).
     expect(PRESENCE_APPLESCRIPT).not.toMatch(/key code (36|76)\b|keystroke return|keystroke (linefeed|"\\[rn]")|\bsend\b/i);
-    expect([...PRESENCE_APPLESCRIPT.matchAll(/key code (\d+)/g)].map((m) => m[1])).toEqual(["51", "51"]);
+    expect([...PRESENCE_APPLESCRIPT.matchAll(/key code (\d+)/g)].map((m) => m[1])).toEqual(["51", "51", "56"]);
     expect([...PRESENCE_APPLESCRIPT.matchAll(/keystroke (.+)/g)].map((m) => m[1])).toEqual(["marker", `"a" using command down`]);
     expect(PRESENCE_APPLESCRIPT).toContain(`set marker to "."`);
     const main = PRESENCE_APPLESCRIPT.slice(0, PRESENCE_APPLESCRIPT.indexOf("end main"));
@@ -511,6 +514,88 @@ describe("presence: the script", () => {
     // Someone at the Mac: no typing that round, and the conversation isn't even opened.
     expect(PRESENCE_APPLESCRIPT).toContain("HIDIdleTime");
     expect(main.indexOf(`if my idleSeconds() < quiet then return "busy"`)).toBeLessThan(main.indexOf("my convName(h, same)"));
+  });
+});
+
+describe("presence: the script, run", () => {
+  // The script itself, run by osascript: main and nudge as they are; whatever touches the Mac
+  // (Messages, System Events, Finder, the idle clock, a pause) replaced by a line in a log.
+  const mac = process.platform === "darwin";
+  const run = (action: "peek" | "type", o: { idle: number[]; front: boolean }) => {
+    const dir = tmp("peek");
+    const log = join(dir, "log");
+    const idle = join(dir, "idle");
+    writeFileSync(log, "");
+    writeFileSync(idle, o.idle.join("\n") + "\n");
+    const stand = `
+on wrote(t)
+	do shell script "echo " & quoted form of t & " >> " & quoted form of ${asString(log)}
+end wrote
+-- The idle clock: the next number in the file.
+on idleSeconds()
+	set n to (do shell script "head -1 " & quoted form of ${asString(idle)} & "; sed -i '' 1d " & quoted form of ${asString(idle)}) as integer
+	my wrote("idle? " & n)
+	return n
+end idleSeconds
+on convName(h, same)
+	return "Justin"
+end convName
+-- In front from the start, or once the conversation was opened.
+on inFront(n)
+	if ${o.front} then return true
+	return (do shell script "grep -qx open " & quoted form of ${asString(log)} & " && echo yes || echo no") is "yes"
+end inFront
+on openChat(h)
+	my wrote("open")
+end openChat
+on composeBox(n)
+	return "box"
+end composeBox
+on boxValue(f)
+	return ""
+end boxValue
+`;
+    const body = PRESENCE_APPLESCRIPT.replace(/^on (idleSeconds|convName|inFront|openChat|composeBox|boxValue)\(.*?^end \1\n/gms, "")
+      .replace(`tell application "System Events" to key code 56`, `my wrote("shift")`)
+      .replace(`tell application "System Events" to keystroke marker`, `my wrote("key .")`)
+      .replace(`tell application "Finder" to activate`, `my wrote("finder")`)
+      .replace(`tell application "Messages" to activate`, `my wrote("messages")`)
+      .replace(/^(\t*)(delay [\d.]+)$/gm, `$1my wrote("$2")`);
+    // What is left of main and nudge up to the box's keys talks to no app.
+    expect(body.slice(0, body.indexOf(`else if act is "untype"`))).not.toMatch(/tell application/);
+    const file = join(dir, "step.applescript");
+    writeFileSync(file, `${body}${stand}\non run\n\treturn my main("${action}", "+821012345678", "", ${action === "type" ? 30 : 0})\nend run\n`);
+    const p = Bun.spawnSync(["/usr/bin/osascript", file]);
+    return { out: p.stdout.toString().trim(), err: p.stderr.toString().trim(), steps: readFileSync(log, "utf8").trim().split("\n") };
+  };
+
+  test.skipIf(!mac)("peek on a Mac nobody has touched taps Shift before the conversation gains focus, and says so", () => {
+    // In front already (the bubble's last turn left it there): the tap, its second, then Finder and back.
+    const front = run("peek", { idle: [4821, 1], front: true });
+    expect(front.err).toBe("");
+    expect(front.out).toBe("woke");
+    expect(front.steps).toEqual(["idle? 4821", "shift", "delay 1", "idle? 1", "finder", "delay 0.3", "messages"]);
+    // Not in front: the tap comes before the conversation is opened.
+    const away = run("peek", { idle: [45, 1], front: false });
+    expect(away.out).toBe("woke");
+    expect(away.steps.slice(0, 5)).toEqual(["idle? 45", "shift", "delay 1", "idle? 1", "open"]);
+  });
+
+  test.skipIf(!mac)("peek on a Mac in use (someone, or midna's own typing) presses nothing; a tap that didn't count is said", () => {
+    const used = run("peek", { idle: [6], front: true });
+    expect(used.out).toBe("shown");
+    expect(used.steps).toEqual(["idle? 6", "finder", "delay 0.3", "messages"]);
+    const stuck = run("peek", { idle: [900, 901], front: true });
+    expect(stuck.out).toBe("idle");
+    expect(stuck.steps.slice(0, 4)).toEqual(["idle? 900", "shift", "delay 1", "idle? 901"]);
+    // An idle clock that can't be read is no reason to call the Mac idle.
+    expect(run("peek", { idle: [1000000, 1000000], front: true }).out).toBe("woke");
+  });
+
+  test.skipIf(!mac)("typing never taps Shift", () => {
+    const typed = run("type", { idle: [600], front: true });
+    expect(typed.out).toBe("typed");
+    expect(typed.steps).toEqual(["idle? 600", "key ."]);
   });
 });
 
@@ -735,6 +820,47 @@ describe("presence: Read", () => {
     await bridge.readOnce();
     await bridge.idle();
     expect(mac.steps()).not.toContain("peek");
+  });
+
+  // Messages marks nothing Read on a Mac nobody has touched for 30 s, so peek taps Shift there first.
+  test("the tap that wakes an idle Mac is midna's own key: the bubble's first round still types", async () => {
+    const both = { device: "dev_mac", to: JUSTIN_PHONE, from: [JUSTIN_PHONE, JUSTIN_EMAIL], typing: true, readReceipts: true };
+    const firstType = async (peek: string) => {
+      setup(both);
+      store.updateSettings({ delivery: "imsg" });
+      store.setState("imsg:cursor", 0);
+      mac.presence = [peek];
+      await bridge.readOnce();
+      store.bus.emit({ type: "status", conversationId: MAIN, state: "thinking" });
+      await bridge.idle();
+      const steps = mac.steps().filter((s) => s !== "read" && s !== "file_read");
+      const source = String(mac.calls.find((c) => presenceStep(c) === "type")!.args.source);
+      await bridge.stop();
+      return { steps: steps.slice(0, 2), quiet: Number(/my main\("type", .*, (\d+)\)/.exec(source)![1]) };
+    };
+    // Read comes first, before the bubble's first key. After a tap, the type step asks for no quiet Mac.
+    expect(await firstType("woke")).toEqual({ steps: ["peek", "type"], quiet: 0 });
+    // No tap (someone was just at the Mac): the type step still holds back for them.
+    expect(await firstType("shown")).toEqual({ steps: ["peek", "type"], quiet: 30 });
+  });
+
+  test("a Mac that stays idle through the tap is said once, and again only after it worked", async () => {
+    const errors: string[] = [];
+    const error = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+    try {
+      setup({ device: "dev_mac", to: JUSTIN_PHONE, from: [JUSTIN_PHONE, JUSTIN_EMAIL], readReceipts: true });
+      mac.presence = ["idle", "idle", "woke", "idle"];
+      for (let i = 0; i < 4; i++) {
+        store.setState("imsg:cursor", 0);
+        await bridge.readOnce();
+        await bridge.idle();
+      }
+      expect(errors.filter((e) => e.includes("still counts as idle"))).toHaveLength(2);
+      expect(errors[0]).toContain("Messages won't mark texts Read");
+    } finally {
+      console.error = error;
+    }
   });
 });
 
