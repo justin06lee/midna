@@ -316,7 +316,14 @@ export interface UpdateView {
 
 /** Null in the browser, which has nothing to update. Asking also tells the app its window loaded: a new version came up. */
 export async function updateStatus(): Promise<UpdateView | null> {
-  return inApp ? (await core()).invoke<UpdateView>("update_status") : null;
+  if (inApp) return (await core()).invoke<UpdateView>("update_status");
+  // The browser preview: ?update=ready (or idle, checking, downloading, failed, off) shows the rows in that state, to look at them.
+  const phase = new URLSearchParams(location.search).get("update");
+  if (!phase) return null;
+  const view: UpdateView = { current: "0.13.15", supported: phase !== "off", why: phase === "off" ? "This build isn't signed with midna's Developer ID, so it doesn't update itself: a release would lose the permissions it was granted." : null, auto: true, phase: "idle", version: null, error: null, checked_at: Date.now() - 40 * 60_000 };
+  if (phase === "checking" || phase === "downloading" || phase === "ready") return { ...view, phase, version: phase === "checking" ? null : "0.13.16" };
+  if (phase === "failed") return { ...view, phase, version: "0.13.16", error: "the download doesn't match the release's checksum, so it wasn't installed" };
+  return view;
 }
 export async function checkForUpdate(): Promise<UpdateView | null> {
   return inApp ? (await core()).invoke<UpdateView>("update_check") : null;

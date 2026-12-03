@@ -76,15 +76,16 @@ fi
 rm -rf "$old"
 
 if [ -n "$running" ]; then
-  say "[5/5] starting midna again on $version"
-  # Apart from this script: it may be running from the very app it restarts.
-  (
-    trap '' HUP TERM
-    for pid in $running; do kill "$pid" 2>/dev/null || true; done
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do pgrep -f "$dest/Contents/MacOS/midna-desktop" >/dev/null || break; sleep 0.5; done
-    /usr/bin/open -g "$dest" --args --hidden
-  ) </dev/null >/dev/null 2>&1 &
-  sleep 1
+  say "[5/5] starting midna again on $version, in a few seconds"
+  # Apart from this script, in a session of its own, and a moment later: the script may be running from the
+  # very app it restarts (midna's shell on this Mac), which must hand back what it printed first, and whose
+  # commands die with their process group.
+  restart='sleep 3; for pid in $MIDNA_PIDS; do kill "$pid" 2>/dev/null; done; n=0; while pgrep -f "$MIDNA_APP/Contents/MacOS/midna-desktop" >/dev/null && [ $n -lt 40 ]; do sleep 0.5; n=$((n+1)); done; exec /usr/bin/open -g "$MIDNA_APP" --args --hidden'
+  if [ -x /usr/bin/perl ]; then
+    MIDNA_PIDS="$running" MIDNA_APP="$dest" /usr/bin/perl -MPOSIX -e 'exit 0 if fork; POSIX::setsid(); exec @ARGV' /bin/sh -c "$restart" </dev/null >/dev/null 2>&1
+  else
+    (trap '' HUP TERM; MIDNA_PIDS="$running" MIDNA_APP="$dest" /bin/sh -c "$restart") </dev/null >/dev/null 2>&1 &
+  fi
 else
   say "[5/5] midna wasn't running: open it from $dest"
 fi

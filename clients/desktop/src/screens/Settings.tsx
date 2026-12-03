@@ -188,7 +188,7 @@ export function Settings({
               <Switch label="Open at login" on={atLogin === true} disabled={atLogin === null} onChange={async (on) => setAtLogin(await launchAtLogin(on))} />
             </Row>
           )}
-          {inApp && <UpdateRows />}
+          <UpdateRows />
         </Group>
       </Section>
 
