@@ -856,6 +856,55 @@ mod tests {
         assert_eq!(serde_json::from_str::<Remembered>("{}").unwrap(), Remembered::default());
     }
 
+    /// The checks themselves, against real apps on a Mac. Not part of a plain `cargo test`:
+    ///   MIDNA_TEST_RELEASE=<a released midna.app> MIDNA_TEST_RELEASE_VERSION=<its version> \
+    ///   MIDNA_TEST_UNNOTARIZED=<a Developer ID build Apple never notarized> cargo test real_apps -- --ignored
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore]
+    async fn real_apps_pass_or_fail_the_checks() {
+        let release = PathBuf::from(std::env::var("MIDNA_TEST_RELEASE").expect("MIDNA_TEST_RELEASE"));
+        let version = std::env::var("MIDNA_TEST_RELEASE_VERSION").expect("MIDNA_TEST_RELEASE_VERSION");
+        let unnotarized = PathBuf::from(std::env::var("MIDNA_TEST_UNNOTARIZED").expect("MIDNA_TEST_UNNOTARIZED"));
+
+        // A release, as it is.
+        verify(&release, &version).await.expect("a released app passes");
+        // The same app under another version's name.
+        assert!(verify(&release, "99.0.0").await.unwrap_err().contains("not the 99.0.0"));
+        // Signed with midna's Developer ID, but never notarized.
+        assert!(codesign(&unnotarized, SIGNED_BY_MIDNA, true).await.unwrap(), "the unnotarized build is midna's own");
+        assert!(verify(&unnotarized, &version).await.unwrap_err().contains("isn't signed and notarized"));
+
+        let dir = std::env::temp_dir().join(format!("midna-update-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = |name: &str| {
+            let to = dir.join(name).join("midna.app");
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            assert!(std::process::Command::new("/usr/bin/ditto").arg(&release).arg(&to).status().unwrap().success());
+            to
+        };
+        // A faithful copy still passes: the checks are of the app, not of where it sits.
+        verify(&copy("copy"), &version).await.expect("a copy of a released app passes");
+        // One file changed after signing.
+        let tampered = copy("tampered");
+        std::fs::write(tampered.join("Contents/Resources/extra.txt"), b"added after signing").unwrap();
+        assert!(verify(&tampered, &version).await.unwrap_err().contains("isn't signed and notarized"));
+        // Its binary swapped for another.
+        let swapped = copy("swapped");
+        std::fs::copy("/bin/echo", swapped.join("Contents/MacOS/midna")).unwrap();
+        assert!(verify(&swapped, &version).await.is_err());
+        // Signed again by nobody in particular.
+        let adhoc = copy("adhoc");
+        assert!(std::process::Command::new("/usr/bin/codesign").args(["--force", "--deep", "-s", "-"]).arg(&adhoc).output().unwrap().status.success());
+        assert!(verify(&adhoc, &version).await.unwrap_err().contains("isn't signed and notarized"));
+        // A link to the real thing, and nothing at all.
+        std::os::unix::fs::symlink(&release, dir.join("link.app")).unwrap();
+        assert!(verify(&dir.join("link.app"), &version).await.unwrap_err().contains("isn't an app"));
+        assert!(verify(&dir.join("nothing.app"), &version).await.unwrap_err().contains("holds no midna.app"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_run_of_the_bundled_cli_is_counted_until_it_ends() {
         let n = AtomicUsize::new(0);
