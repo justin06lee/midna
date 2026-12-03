@@ -24,7 +24,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-: "${DEVELOPER_DIR:=/Volumes/T7/Stockpile/Xcode.app/Contents/Developer}"
+# Xcode: the one in /Applications (the mini's since 2026-11-23; it was on the T7 before), unless DEVELOPER_DIR names another.
+: "${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}"
 : "${TEAM_ID:=65UN46K6FA}"
 : "${ASC_KEY_ID:?the App Store Connect API key id (Keys page), e.g. ASC_KEY_ID=ABC123DEFG}"
 : "${ASC_ISSUER_ID:?the App Store Connect API issuer id}"

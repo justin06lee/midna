@@ -27,7 +27,7 @@ const tab = value("tab") ?? "today";
 const DEVICE = "midna preview iPhone";
 const APP_ID = "sh.midna.mobile";
 
-process.env.DEVELOPER_DIR ??= "/Volumes/T7/Stockpile/Xcode.app/Contents/Developer";
+process.env.DEVELOPER_DIR ??= "/Applications/Xcode.app/Contents/Developer";
 // CocoaPods is a gem here, and refuses to run without a UTF-8 locale.
 process.env.PATH = `/opt/homebrew/lib/ruby/gems/4.0.0/bin:${process.env.PATH}`;
 process.env.LANG ??= "en_US.UTF-8";
