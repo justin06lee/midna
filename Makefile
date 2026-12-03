@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 BIN    := $(PREFIX)/bin/midna
 
-.PHONY: all build install app app-universal app-dev signing check tenet-check tenet-cargo-test update testflight
+.PHONY: all build install app app-universal release-app app-dev signing check tenet-check tenet-cargo-test update testflight
 
 # The golden path: the CLI on your PATH, and the desktop app built for this machine.
 all: build install app
@@ -41,6 +41,12 @@ signing:
 app-universal:
 	bun install
 	cd clients/desktop && bun run app:universal
+
+# The universal app, built as above and published as GitHub release v<version>, which installed Mac apps
+# update themselves from (docs/desktop-updates.md). After the release commit and its tag are pushed.
+release-app:
+	bun install
+	cd clients/desktop && bun scripts/release.ts --build
 
 app-dev:
 	cd clients/desktop && bun run app:dev

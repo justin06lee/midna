@@ -68,6 +68,8 @@ The app has five views, and a sixth where there is a ledger (the iPhone app has 
 
 **Screen Time:** on your iPhone you pick the apps that eat your day; midna holds the rules for them (a shield now, or in daily windows, and what the shield offers instead), the phone carries them out, and a lift needs your stated reason. Coarse daily minutes come back to midna for the morning brief and evening review. It needs Apple's Family Controls entitlement for TestFlight, so it stays out of builds until `MIDNA_FOCUS=1`. See [docs/screen-time.md](docs/screen-time.md).
 
+The Mac app keeps itself up to date: it checks for a signed, notarized release as it opens and every six hours, and restarts into it when midna isn't using the Mac and you aren't looking at it ([docs/desktop-updates.md](docs/desktop-updates.md)).
+
 Closing the window keeps midna in the tray, and notifications arrive while you're elsewhere: a banner with a sound for each reply and alert, a count on the Dock icon, and a click that opens the chat ([docs/desktop-notifications.md](docs/desktop-notifications.md)). If midna can't think (its brain is signed out or missing), a banner says so and offers the fix; if the app can't reach midna for more than a few seconds, a banner says that too, and it keeps trying.
 
 From a terminal:
