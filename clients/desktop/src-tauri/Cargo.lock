@@ -2333,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "midna-desktop"
-version = "0.13.14"
+version = "0.13.15"
 dependencies = [
  "base64 0.22.1",
  "block2",
