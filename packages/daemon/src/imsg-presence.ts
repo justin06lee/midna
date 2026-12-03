@@ -56,12 +56,23 @@ export const PRESENCE_APPLESCRIPT = String.raw`on main(act, h, same, quiet)
 		if my idleSeconds() < quiet then return "busy"
 	end if
 	set n to my convName(h, same)
-	if not my inFront(n) then
+	set wasFront to my inFront(n)
+	if not wasFront then
 		if act is "untype" then error "midna's conversation isn't in front; left it"
 		my openChat(h)
 		if not my waitFront(n, 5) then error "couldn't bring the conversation with " & h & " to the front; did nothing"
 	end if
-	if act is "peek" then return "shown"
+	if act is "peek" then
+		-- Messages marks texts Read only when its window gains focus: a text that lands
+		-- while the conversation already sits in front stays unread. Bounce focus.
+		if wasFront then
+			tell application "Finder" to activate
+			delay 0.3
+			tell application "Messages" to activate
+			if not my waitFront(n, 5) then error "couldn't bring the conversation with " & h & " back to the front"
+		end if
+		return "shown"
+	end if
 	set f to my composeBox(n)
 	if f is missing value then error "the message box of the conversation with " & h & " isn't focused; did nothing"
 	set v to my boxValue(f)
