@@ -26,19 +26,22 @@
 export const PRESENCE_PATH = "~/Library/Application Support/midna/imsg-presence.sh";
 
 /** The script's version: a script on the Mac older than this is written again. */
-export const PRESENCE_VERSION = 1;
+export const PRESENCE_VERSION = 2;
 
 /** A string as one shell word. */
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** The shell command that runs one of the script's actions. */
-export function presenceCommand(action: "start" | "stop" | "peek" | "status", handle: string, maxS?: number): string {
+export function presenceCommand(action: "start" | "stop" | "peek" | "status", handle: string, maxS?: number, same: string[] = []): string {
   const args = action === "status" ? "" : ` ${shq(handle)}${action === "start" && maxS ? ` ${Math.max(1, Math.floor(maxS))}` : ""}`;
-  return `/usr/bin/nice -n 5 /bin/sh "$HOME/Library/Application Support/midna/imsg-presence.sh" ${action}${args}`;
+  // The user's other handles: a conversation with one of them may share the name (one contact, two chats).
+  const others = same.filter((x) => x && x !== handle && !x.includes(","));
+  const env = others.length ? `MIDNA_IMSG_SAME=${shq(others.join(","))} ` : "";
+  return `${env}/usr/bin/nice -n 5 /bin/sh "$HOME/Library/Application Support/midna/imsg-presence.sh" ${action}${args}`;
 }
 
 /**
- * The AppleScript every step is: `osascript - <action> <handle>`.
+ * The AppleScript every step is: `osascript - <action> <handle> [same]`.
  * Actions: peek (the conversation in front), type (the marker into an empty
  * box), untype (delete the markers, only them), clear (empty the box).
  */
@@ -46,7 +49,9 @@ export const PRESENCE_APPLESCRIPT = String.raw`on run argv
 	set act to item 1 of argv
 	set h to item 2 of argv
 	set marker to "."
-	set n to my convName(h)
+	set same to ""
+	if (count of argv) > 2 then set same to item 3 of argv
+	set n to my convName(h, same)
 	if not my inFront(n) then
 		if act is "untype" then error "midna's conversation isn't in front; left it"
 		my openChat(h)
@@ -84,8 +89,8 @@ export const PRESENCE_APPLESCRIPT = String.raw`on run argv
 	error "unknown action " & act
 end run
 
--- The name Messages gives the one-to-one conversation with h, which its window shows; an error when another conversation could show it too.
-on convName(h)
+-- The name Messages gives the one-to-one conversation with h, which its window shows; an error when another conversation could show it too, unless that one is with another of the user's own handles (same: comma-separated).
+on convName(h, same)
 	tell application "Messages"
 		set p to missing value
 		repeat with x in {h, "e:" & h, "p:" & h}
@@ -97,13 +102,22 @@ on convName(h)
 		if p is missing value then error "Messages has no conversation with " & h
 		set n to name of p
 		if n is missing value or n is "" then error "the conversation with " & h & " has no name"
+		-- Messages' own addresses can carry the user's name too: they are no other conversation.
+		set ds to description of every account
+		repeat with i from 1 to count of ds
+			try
+				set a to (item i of ds) as text
+				if a starts with "E:" or a starts with "P:" then set a to text 3 thru -1 of a
+				set same to same & "," & a
+			end try
+		end repeat
 		set ns to name of every participant
 		set hs to handle of every participant
 		repeat with i from 1 to count of ns
 			if item i of ns is n then
 				set x to item i of hs
 				if x starts with "e:" or x starts with "p:" then set x to text 3 thru -1 of x
-				if x is not h then error "another conversation is also called " & n & "; did nothing"
+				if x is not h and not ((("," & same & ",") as text) contains ("," & x & ",")) then error "another conversation is also called " & n & "; did nothing"
 			end if
 		end repeat
 		if (name of every chat) contains {n} then error "a group is also called " & n & "; did nothing"
@@ -138,13 +152,20 @@ on waitFront(n, secs)
 	return my inFront(n)
 end waitFront
 
--- The focused element, when it is a text area in that conversation's window: the message box. Missing value otherwise.
+-- The focused element, when it is the text box in that conversation's window: the message box. Missing value otherwise.
 on composeBox(n)
 	tell application "System Events" to tell process "Messages"
 		try
 			if not frontmost then return missing value
 			set f to value of attribute "AXFocusedUIElement"
-			if value of attribute "AXRole" of f is not "AXTextArea" then return missing value
+			-- A text area before macOS 26; a text field (described "Message") since.
+			set r to value of attribute "AXRole" of f
+			if r is not "AXTextArea" and r is not "AXTextField" then return missing value
+			if r is "AXTextField" then
+				try
+					if value of attribute "AXDescription" of f contains "Search" then return missing value
+				end try
+			end if
 			try
 				if value of attribute "AXSubrole" of f is "AXSearchField" then return missing value
 			end try
@@ -198,7 +219,7 @@ SELF="$0"
 say() { printf '%s %s\\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
 
 step() {
-  /usr/bin/osascript - "$1" "$2" <<'APPLESCRIPT'
+  /usr/bin/osascript - "$1" "$2" "\${MIDNA_IMSG_SAME:-}" <<'APPLESCRIPT'
 ${PRESENCE_APPLESCRIPT}APPLESCRIPT
 }
 

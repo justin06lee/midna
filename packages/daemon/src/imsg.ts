@@ -478,7 +478,7 @@ export class ImsgBridge {
           await this.run("file_write", { path: PRESENCE_PATH, text: PRESENCE_SCRIPT, mode: "overwrite" });
           this.presenceInstalled = true;
         }
-        const r = await this.run("shell", { command: presenceCommand(action, c.to, c.typingMaxS) }, 45_000);
+        const r = await this.run("shell", { command: presenceCommand(action, c.to, c.typingMaxS, c.from) }, 45_000);
         return r.data as { exit: number | null; stdout: string; stderr: string };
       };
       let d = await go();
