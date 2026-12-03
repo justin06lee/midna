@@ -201,7 +201,7 @@ describe("schedule and outbox", () => {
   test("pairing again with the old token retires the old device; a stale one retires nothing", () => {
     const s = fresh();
     const first = s.devices.pair(s.devices.pairingCode().code, "Mac (desktop)", "desktop")!;
-    const bridge = s.devices.create("Telegram bridge", "bridge");
+    const bridge = s.devices.create("Hermes", "bridge");
     const again = s.devices.pair(s.devices.pairingCode().code, "Mac (desktop)", "desktop", Date.now(), first.token)!;
     expect(again.replaced).toBe(first.device.id);
     expect(s.devices.authenticate(first.token)).toBeNull();
@@ -296,7 +296,7 @@ describe("attachments", () => {
   test("an attachment goes with one message only", () => {
     const s = fresh();
     const photo = s.attachments.add({ data: PNG, name: "photo.png" });
-    const msg = s.log.addMessage({ conversationId: "main", role: "user", text: "", client: "telegram", seen: false });
+    const msg = s.log.addMessage({ conversationId: "main", role: "user", text: "", client: "mobile", seen: false });
     expect(s.attachments.link([photo.id, "att_nope"], { messageId: msg.id })).toEqual([photo]);
     expect(s.attachments.link([photo.id], { outboxId: 1 })).toEqual([]);
     expect(s.attachments.forMessages([msg.id]).get(msg.id)).toEqual([photo]);
@@ -393,7 +393,7 @@ describe("device hands", () => {
     const ask = (id: string, at: number) =>
       s.hands.requestApproval({ id, deviceId: device.id, capability: "shell", op: "shell", summary: "run `ls` on MacBook Air", commandId: `cmd_${id}`, episodeId: null, outboxId: null, expiresAt: at + 120_000 }, at);
     expect(ask("apr_1", 1000)).toMatchObject({ deviceName: "MacBook Air", state: "pending", answer: null });
-    expect(s.hands.answerApproval("apr_1", { answer: "allow_10_min", by: "Telegram bridge", via: "telegram" }, 2000)).toMatchObject({ state: "allowed", answeredAt: 2000 });
+    expect(s.hands.answerApproval("apr_1", { answer: "allow_10_min", by: "iPhone", via: "mobile" }, 2000)).toMatchObject({ state: "allowed", answeredAt: 2000 });
     expect(s.hands.answerApproval("apr_1", { answer: "deny", by: "MacBook Air", via: "device" }, 2500)).toBeNull();
     expect(s.hands.grant(device.id, "shell", 600_000, 2000 + 599_999)?.id).toBe("apr_1");
     expect(s.hands.grant(device.id, "shell", 600_000, 2000 + 600_000)).toBeNull();

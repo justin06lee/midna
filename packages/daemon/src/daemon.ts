@@ -105,7 +105,7 @@ const BODY_OPS: Record<string, Op> = {
 
 /**
  * What Hermes asks the user's OK for, during a turn midna gave it, is asked as a device approval:
- * the app's approval card, a question in the chat and on Telegram, "Allow for 10 min" included. A
+ * the app's approval card and a question in the chat, "Allow for 10 min" included. A
  * midna-body tool is asked about the Mac it acts on; anything else, about midna's host.
  */
 export async function hermesApproval(
@@ -310,7 +310,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   if (recovered.gaveUp.length)
     console.error(`[midna] gave up on wakeup(s) ${recovered.gaveUp.map((id) => `#${id}`).join(", ")}: restarts cut their turn short too often`);
   if (stillRunning) console.log(`  jobs      ${stillRunning} still running`);
-  if (push.configured) console.log(`  push      ${s.alerts === "telegram" ? "off (alerts go to Telegram)" : `${push.phones()} phone(s), alerts: ${s.alerts}`}`);
+  if (push.configured) console.log(`  push      ${push.phones()} phone(s)`);
   if (imsg.configured) console.log(`  imsg      through ${imsg.config!.device}, to ${imsg.config!.to}; delivery: ${s.delivery}`);
   if (Object.keys(config.bridges).length) console.log(`  bridges   ${Object.entries(config.bridges).filter(([, b]) => b.enabled).map(([n]) => n).join(", ") || "none enabled"}`);
 

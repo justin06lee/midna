@@ -387,7 +387,7 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX jobs_status ON jobs(status);
   CREATE INDEX jobs_wakeup ON jobs(wakeup_id);
   `,
-  // Native replies (Telegram's "reply"): the earlier line a user's message
+  // Native replies (a client's "reply to this"): the earlier line a user's message
   // points at, the part of it they highlighted, and what the client knew of
   // a line it couldn't name (JSON). Separate from reply_to, which answers a
   // question.
@@ -423,8 +423,7 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE wakeups ADD COLUMN joined_to INTEGER REFERENCES wakeups(id);
   `,
   // Push notifications: each phone's Apple push token, kept with the pairing
-  // that sent it, and what became of each alert's push, so a bridge sends what
-  // no push carried.
+  // that sent it, and what became of each alert's push.
   `
   CREATE TABLE push_tokens (
     token TEXT PRIMARY KEY,

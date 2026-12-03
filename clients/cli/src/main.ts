@@ -25,9 +25,7 @@ import {
   uninstallService,
   updateHostSettings,
   writePrivate,
-  type BridgeSetup,
 } from "@midna/daemon";
-import { TelegramBridge, setupTelegram } from "@midna/telegram";
 import { discover, findHttps } from "./discover.ts";
 import { hermesSetup } from "./hermes.ts";
 import { STEPS, defaultKits, install, sameHost, type InstallEvent } from "./install.ts";
@@ -46,9 +44,6 @@ const HELP = `midna ${VERSION} — a proactive personal assistant
     --fallback codex[,…]|none     what to think with while the brain is out of usage
   midna account [work|personal]   show or set the Claude account midna thinks and runs prompt jobs with
     --fallback on|off             while it's out of usage, carry on with the other account (off by default)
-  midna alerts [telegram|both|push]
-                                  where reminders, questions and notifications go:
-                                  push to the phone, Telegram, or both (push falls back to Telegram)
   midna delivery [app|imsg]       how midna reaches you: its apps, or iMessage (docs/imsg.md);
                                   "/mode app" and "/mode imsg" in any chat do the same
   midna pair                      a one-time code for adding another device
@@ -56,7 +51,6 @@ const HELP = `midna ${VERSION} — a proactive personal assistant
   midna devices                   machines midna could live on (this one, makima, Tailscale)
   midna host install <machine>    make one of them midna's home, over SSH, and pair with it
   midna paired [revoke <id>]      devices paired with this midna
-  midna telegram setup            connect a Telegram bot (your phone, for now)
   midna doctor [--live <model>] [--account work|personal]
                                   which brains are here, and whether one answers
   midna hermes setup              set up Hermes on this host as midna's brain (its pinned deploy, the app
@@ -215,12 +209,11 @@ function modelReport(s: Status): string {
   return lines.length === 1 ? s.model : lines.join("\n");
 }
 
-/** Where alerts go, and whether push can carry them. Hosts before 0.13 say nothing. */
-function alertsLine(s: Status): string {
-  if (!s.alerts) return "";
-  const phones = s.push?.phones ?? 0;
-  const push = !s.push?.configured ? "push not set up (no APNs key)" : `${phones} phone${phones === 1 ? "" : "s"} for push`;
-  return `alerts    ${s.alerts === "push" ? "push, Telegram when a push fails" : s.alerts === "both" ? "push and Telegram" : "Telegram"} · ${push}`;
+/** Whether push can carry alerts to the phone. Hosts before 0.13 say nothing. */
+function pushLine(s: Status): string {
+  if (!s.push) return "";
+  const phones = s.push.phones ?? 0;
+  return `push      ${!s.push.configured ? "not set up (no APNs key)" : `${phones} phone${phones === 1 ? "" : "s"}`}`;
 }
 
 /** How midna reaches the user. Hosts up to 0.13.12 say nothing. */
@@ -249,25 +242,10 @@ function loginPath(): string {
   return [...new Set(parts.filter(Boolean))].join(":");
 }
 
-// ── bridges: what the daemon is told about how to connect each one ────
-const bridgeSetups: Record<string, BridgeSetup> = {
-  telegram: async (input, ctx) => {
-    if (!input.token) throw new Error("paste the bot token @BotFather gave you");
-    const file = join(ctx.home, "telegram.json");
-    const { username, pairCode } = await setupTelegram({ botToken: input.token.trim(), midnaUrl: ctx.url, pairingCode: ctx.pairingCode, deviceName: "Telegram bridge", file }).catch((err) => {
-      throw new Error(/unauthorized|not found/i.test((err as Error).message) ? "Telegram didn't accept that token — copy it again from @BotFather" : (err as Error).message);
-    });
-    return {
-      command: [...selfCommand(), "telegram", "run", "--state", file],
-      result: { instructions: `Open @${username} in Telegram and send it this message. That makes the bot yours; it ignores everyone else.`, link: `https://t.me/${username}`, code: `/start ${pairCode}` },
-    };
-  },
-};
-
 // ── commands ───────────────────────────────────────────────────────────
 async function serve(): Promise<void> {
   // MIDNA_NO_INTRO: a throwaway instance (tests, a trial install) shouldn't start an onboarding.
-  const daemon = await startDaemon({ bridgeSetups, ...(process.env.MIDNA_NO_INTRO ? { introDelayMs: -1 } : {}) });
+  const daemon = await startDaemon({ ...(process.env.MIDNA_NO_INTRO ? { introDelayMs: -1 } : {}) });
   const stop = async () => {
     console.log("stopping…");
     await daemon.stop();
@@ -374,26 +352,9 @@ async function setup(): Promise<void> {
     console.log("  Start it yourself with `midna serve`.");
   }
 
-  if (await yes(`\nConnect a Telegram bot so midna can reach your phone?`, false)) {
-    if (!(await waitForHealth(url, 2_000))) console.log("  midna isn't running, so Telegram can't be connected yet: start it, then `midna telegram setup`.");
-    else await telegramSetup(rl);
-  }
   rl.close();
-  console.log(`\nDone. Talk to midna with \`midna chat\`${loadConfig().bridges.telegram ? " or on Telegram" : ""}. It will introduce itself and start getting to know you.`);
+  console.log(`\nDone. Talk to midna with \`midna chat\`. It will introduce itself and start getting to know you.`);
   console.log(`From another computer, the desktop app finds it over makima or Tailscale — or \`midna pair\` here and \`midna connect\` there.`);
-}
-
-async function telegramSetup(existing?: ReturnType<typeof createInterface>): Promise<void> {
-  const rl = existing ?? createInterface({ input: process.stdin, output: process.stdout });
-  let token = flag("--token");
-  if (!token) {
-    console.log("  1. In Telegram, open @BotFather and send /newbot. Pick any name.");
-    console.log("  2. Paste the token it gives you.");
-    token = (await rl.question("  Bot token: ")).trim();
-  }
-  if (!existing) rl.close();
-  const r = await reach(() => client().setupBridge("telegram", { token: token! }));
-  console.log(`\n  ${r.instructions}\n\n      ${r.link}\n      ${r.code}\n`);
 }
 
 async function hostInstall(): Promise<void> {
@@ -500,7 +461,7 @@ async function main(): Promise<void> {
     case "status": {
       const s = await reach(() => client().status());
       if (json) return out(s);
-      return console.log(`${s.name} ${s.version} on ${s.host.name}\n  mode      ${s.mode}\n  ${[...modelLines(s), ...accountLines(s).slice(0, 1)].join("\n  ")}\n  timezone  ${s.timezone}${alertsLine(s) ? `\n  ${alertsLine(s)}` : ""}${deliveryLine(s) ? `\n  ${deliveryLine(s)}` : ""}\n  ${s.busy ? "working" : "idle"} · ${s.pendingWakeups} scheduled wakeup(s)${spendLines(s.spend)}${wakeupLine(s.wakeups)}`);
+      return console.log(`${s.name} ${s.version} on ${s.host.name}\n  mode      ${s.mode}\n  ${[...modelLines(s), ...accountLines(s).slice(0, 1)].join("\n  ")}\n  timezone  ${s.timezone}${pushLine(s) ? `\n  ${pushLine(s)}` : ""}${deliveryLine(s) ? `\n  ${deliveryLine(s)}` : ""}\n  ${s.busy ? "working" : "idle"} · ${s.pendingWakeups} scheduled wakeup(s)${spendLines(s.spend)}${wakeupLine(s.wakeups)}`);
     }
     case "version":
     case "--version":
@@ -542,13 +503,6 @@ async function main(): Promise<void> {
       const lines = accountLines(s);
       if (!lines.length) die("this midna is older than accounts: it thinks with Claude Code's default account");
       return console.log(lines.join("\n"));
-    }
-    case "alerts": {
-      const c = client();
-      const channel = rest[0];
-      if (!channel) return console.log(alertsLine(await reach(() => c.status())) || "this midna is older than 0.13: alerts go to Telegram");
-      if (channel !== "telegram" && channel !== "both" && channel !== "push") die("alerts go to `telegram`, `both` or `push`");
-      return console.log(alertsLine(await reach(() => c.updateSettings({ alerts: channel }))));
     }
     case "delivery": {
       const c = client();
@@ -596,16 +550,6 @@ async function main(): Promise<void> {
         console.log(`${d.id}  ${d.kind.padEnd(7)} ${d.name}${d.last_seen_at ? `  (seen ${new Date(d.last_seen_at).toLocaleString()})` : ""}`);
       }
       return;
-    }
-    case "telegram": {
-      if (rest[0] === "setup") return telegramSetup();
-      if (rest[0] === "run") {
-        const file = flag("--state") ?? join(midnaHome(), "telegram.json");
-        const bridge = new TelegramBridge(file, { ...(process.env.MIDNA_URL ? { midnaUrl: process.env.MIDNA_URL } : {}), ...(process.env.MIDNA_BRIDGE_MODE ? { mode: process.env.MIDNA_BRIDGE_MODE } : {}) });
-        process.on("SIGTERM", () => (bridge.stop(), process.exit(0)));
-        return bridge.run();
-      }
-      return die("usage: midna telegram setup | run [--state <file>]");
     }
     case "hermes": {
       if (rest[0] !== "setup") return die("usage: midna hermes setup [--keep-model]");

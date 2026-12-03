@@ -35,7 +35,7 @@ export function Approvals({ midna }: { midna: Midna }) {
       {waiting.length === 0 ? (
         <View style={s.empty}>
           <Text style={[s.emptyTitle, { color: t.ink }]}>Nothing waits for your yes</Text>
-          <Text style={[s.emptyText, { color: t.inkSoft }]}>When midna wants to do something risky on one of your computers, it asks here, on the computer itself, in chat and on Telegram. The first answer wins.</Text>
+          <Text style={[s.emptyText, { color: t.inkSoft }]}>When midna wants to do something risky on one of your computers, it asks here, on the computer itself and in chat. The first answer wins.</Text>
         </View>
       ) : (
         waiting.map((a) => <Waiting key={a.id} a={a} now={now} midna={midna} />)

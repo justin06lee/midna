@@ -228,9 +228,9 @@ describe("the phone and the apps", () => {
     await expect(locked.reportAlarms({ authorization: "authorized", scheduled: [] })).resolves.toEqual({ ok: true });
     await expect(locked.setAlarm({ label: "x", time: "07:00" })).rejects.toMatchObject({ status: 403 });
     await expect(locked.status()).rejects.toMatchObject({ status: 403 });
-    const telegram = await pair("Telegram", "bridge");
-    await expect(telegram.alarms()).rejects.toMatchObject({ status: 403 });
-    await expect(telegram.setAlarm({ label: "x", time: "07:00" })).rejects.toMatchObject({ status: 403 });
+    const hermes = await pair("Hermes", "bridge");
+    await expect(hermes.alarms()).rejects.toMatchObject({ status: 403 });
+    await expect(hermes.setAlarm({ label: "x", time: "07:00" })).rejects.toMatchObject({ status: 403 });
     const mac = await pair("Mac", "desktop");
     await expect(mac.reportAlarms({ authorization: "authorized", scheduled: [] })).rejects.toMatchObject({ status: 403 });
 

@@ -30,7 +30,7 @@ it after 15 minutes unused. The first call after that logs in or unlocks and syn
   password of "GitHub"`).
 - The API never lists a password. `POST /v1/vault/:id/password` returns one, in a response body
   (`cache-control: no-store`), to the user's own devices only (desktop, phone, CLI): a bridge
-  (Telegram, Hermes) or midna's host gets 403.
+  (Hermes) or midna's host gets 403.
 - In the apps a password being typed stays in memory; the other fields keep their drafts like
   every field. Show and Copy fetch the saved password only when asked (behind Face ID on the
   phone); a copied password leaves the clipboard after 30 s if it is still the one there.

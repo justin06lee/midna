@@ -90,7 +90,7 @@ Deny when: midna can't be reached; any status other than `approved`; the wait ra
    - `permission_list`: what waits, with the details.
    - `permission_decide`: approve (optionally for 1–60 minutes) or deny, with a one-line reason.
    - `permission_ask_user`: put it to Justin.
-3. **Asking Justin** uses the card a device action gets: Allow, Allow for 10 min, Deny, on the Mac, the iPhone (behind Face ID), Telegram and as a question in chat. The first answer wins.
+3. **Asking Justin** uses the card a device action gets: Allow, Allow for 10 min, Deny, on the Mac, the iPhone (behind Face ID) and as a question in chat. The first answer wins.
 4. **In ask mode** (`midna mode ask`) midna may deny on its own but not approve: approving is Justin's.
 5. **If midna hasn't decided by half the asker's time** (a slow or signed-out brain), Justin is asked directly.
 6. **No decision in time** is `expired`. A card still up comes down.

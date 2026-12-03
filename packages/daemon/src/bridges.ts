@@ -2,7 +2,7 @@ import type { Subprocess } from "bun";
 import type { BridgeConfig } from "./config.ts";
 
 /**
- * Bridges (Telegram today) are separate processes that talk to midna only
+ * Bridges are separate processes that talk to midna only
  * through its public API, exactly like the desktop app. The daemon merely
  * keeps them running; it knows nothing about what they bridge to.
  */

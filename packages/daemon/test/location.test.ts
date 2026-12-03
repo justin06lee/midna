@@ -115,10 +115,10 @@ describe("the phone reports", () => {
   });
 
   test("bridges never see where the user is", async () => {
-    const telegram = await pair("Telegram", "bridge");
-    await expect(telegram.client.location()).rejects.toMatchObject({ status: 403 });
-    await expect(telegram.client.places()).rejects.toMatchObject({ status: 403 });
-    await expect(telegram.client.savePlace({ name: "Home", ...HOME })).rejects.toMatchObject({ status: 403 });
+    const hermes = await pair("Hermes", "bridge");
+    await expect(hermes.client.location()).rejects.toMatchObject({ status: 403 });
+    await expect(hermes.client.places()).rejects.toMatchObject({ status: 403 });
+    await expect(hermes.client.savePlace({ name: "Home", ...HOME })).rejects.toMatchObject({ status: 403 });
   });
 });
 

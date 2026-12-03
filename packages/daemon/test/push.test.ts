@@ -52,6 +52,12 @@ async function until<T>(what: string, fn: () => T | undefined | null | false, ms
 }
 
 /** Release an item to the outbox; its id. */
+/** What became of an outbox item's push, once Apple has answered. */
+const pushOf = (id: number) =>
+  until(`outbox #${id}'s push`, () => {
+    const o = daemon.store.push.outcome(id);
+    return o && o.state !== "pending" ? o.state : undefined;
+  });
 const tell = (item: Partial<Pick<OutboxItem, "kind" | "priority" | "text">> & { options?: string[] } = {}) =>
   daemon.store.tell({ kind: "notification", text: "Stand-up in 10 minutes", priority: "normal", conversationId: MAIN, ...item }).id;
 
@@ -86,7 +92,6 @@ afterAll(async () => {
 beforeEach(async () => {
   sent.length = 0;
   answer = () => ({ status: 200 });
-  await host.updateSettings({ alerts: "both" });
 });
 
 describe("registration", () => {
@@ -107,7 +112,6 @@ describe("registration", () => {
     await phone.registerPush({ token: TOKEN, environment: "production" });
     const s = await host.status();
     expect(s.push).toEqual({ configured: true, phones: 1 });
-    expect(s.alerts).toBe("both");
   });
 
   test("the same token again from the same phone writes nothing; another environment does", async () => {
@@ -122,7 +126,7 @@ describe("registration", () => {
 });
 
 describe("alerts", () => {
-  test("an alert goes to Apple, signed with the team's key, and Telegram still sends it", async () => {
+  test("an alert goes to Apple, signed with the team's key", async () => {
     const id = tell();
     const s = await until("a push", () => sent[0]);
     expect(s.env).toBe("production");
@@ -139,7 +143,7 @@ describe("alerts", () => {
     const ok = verify("sha256", Buffer.from(`${head}.${claims}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig!, "base64url"));
     expect(ok).toBe(true);
 
-    expect(await phone.delivery(id, 5_000)).toEqual({ channel: "both", push: "sent", bridges: true });
+    expect(await pushOf(id)).toBe("sent");
   });
 
   /** The user writes from a client, as POST /v1/messages logs it. */
@@ -171,31 +175,27 @@ describe("alerts", () => {
     await phone.status();
     const third = tell({ kind: "message", text: "Later." });
     expect((await until("the third push", () => sent.find((x) => x.body.outboxId === third))).body.aps.badge).toBe(1);
-    // A reply never holds Telegram back, whatever the alerts setting: bridges only ask about alerts.
+    // Back to the desktop, for the tests after.
     wrote("desktop");
   });
 
-  test("under \"push\", Telegram stays out of what a push carried", async () => {
-    await host.updateSettings({ alerts: "push" });
+  test("a question is pushed with its choices", async () => {
     const id = tell({ kind: "question", text: "Move the dentist?", options: ["Yes", "No"] });
-    expect(await phone.delivery(id, 5_000)).toEqual({ channel: "push", push: "sent", bridges: false });
+    expect(await pushOf(id)).toBe("sent");
     expect(sent[0]!.body.aps.alert.body).toBe("Move the dentist?\nYes · No");
   });
 
-  test("under \"push\", a bridge waits on Apple's answer", async () => {
-    await host.updateSettings({ alerts: "push" });
+  test("a push is pending until Apple answers", async () => {
     answer = async () => (await Bun.sleep(300), { status: 200 });
     const id = tell();
-    const started = Date.now();
-    expect(await phone.delivery(id, 5_000)).toEqual({ channel: "push", push: "sent", bridges: false });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+    expect(daemon.store.push.outcome(id)?.state).toBe("pending");
+    expect(await pushOf(id)).toBe("sent");
   });
 
-  test("under \"push\", Telegram sends what Apple refused", async () => {
-    await host.updateSettings({ alerts: "push" });
+  test("what Apple refused is recorded as failed", async () => {
     answer = () => ({ status: 500, reason: "InternalServerError" });
     const id = tell();
-    expect(await phone.delivery(id, 5_000)).toEqual({ channel: "push", push: "failed", bridges: true });
+    expect(await pushOf(id)).toBe("failed");
     expect(daemon.store.push.tokens()[0]!.last_error).toBe("500 InternalServerError");
   });
 
@@ -203,37 +203,41 @@ describe("alerts", () => {
     let first = true;
     answer = () => (first ? ((first = false), { status: 403, reason: "ExpiredProviderToken" }) : { status: 200 });
     const id = tell();
-    expect((await phone.delivery(id, 5_000)).push).toBe("sent");
+    expect(await pushOf(id)).toBe("sent");
     expect(sent).toHaveLength(2);
   });
 
   test("a token from a build for the other environment is pushed there, and remembered", async () => {
     answer = (s) => (s.env === "production" ? { status: 400, reason: "BadDeviceToken" } : { status: 200 });
     const id = tell();
-    expect((await phone.delivery(id, 5_000)).push).toBe("sent");
+    expect(await pushOf(id)).toBe("sent");
     expect(sent.map((s) => s.env)).toEqual(["production", "development"]);
     expect(daemon.store.push.tokens()[0]!.environment).toBe("development");
     // Put back for the tests after.
     await phone.registerPush({ token: TOKEN, environment: "production" });
   });
 
-  test("\"telegram\" pushes nothing", async () => {
-    await host.updateSettings({ alerts: "telegram" });
-    const id = tell();
-    expect(await phone.delivery(id, 1_000)).toEqual({ channel: "telegram", push: "none", bridges: true });
-    expect(sent).toHaveLength(0);
+  test("an alerts setting left in the database from an older midna changes nothing", async () => {
+    daemon.store.db.query("INSERT INTO settings (key, value) VALUES ('alerts', '\"telegram\"') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    try {
+      expect((await host.status()) as unknown as Record<string, unknown>).not.toHaveProperty("alerts");
+      const id = tell();
+      expect(await pushOf(id)).toBe("sent");
+      expect(sent).toHaveLength(1);
+    } finally {
+      daemon.store.db.query("DELETE FROM settings WHERE key = 'alerts'").run();
+    }
   });
 });
 
 describe("dead and gone phones", () => {
-  test("a token Apple says is gone is dropped, and Telegram takes over", async () => {
-    await host.updateSettings({ alerts: "push" });
+  test("a token Apple says is gone is dropped, and later alerts find no phone", async () => {
     answer = () => ({ status: 410, reason: "Unregistered" });
     const first = tell();
-    expect(await phone.delivery(first, 5_000)).toMatchObject({ push: "failed", bridges: true });
+    expect(await pushOf(first)).toBe("failed");
     expect((await host.status()).push?.phones).toBe(0);
     const next = tell();
-    expect(await phone.delivery(next, 1_000)).toEqual({ channel: "push", push: "none", bridges: true });
+    expect(await pushOf(next)).toBe("none");
   });
 
   test("a revoked pairing's phone gets nothing, and a phone can unregister", async () => {
@@ -247,7 +251,7 @@ describe("dead and gone phones", () => {
     await host.revokeDevice(phoneId);
     expect((await host.status()).push?.phones).toBe(0);
     const id = tell();
-    expect((await host.delivery(id, 1_000)).push).toBe("none");
+    expect(await pushOf(id)).toBe("none");
     expect(sent).toHaveLength(0);
   });
 });

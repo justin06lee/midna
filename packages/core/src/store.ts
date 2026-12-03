@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { Account, AlertChannel, DeliveryMode, Mode } from "@midna/protocol";
+import type { Account, DeliveryMode, Mode } from "@midna/protocol";
 import { Attachments } from "./attachments.ts";
 import { Bus } from "./bus.ts";
 import { openDatabase } from "./db.ts";
@@ -38,8 +38,6 @@ export interface Settings {
   rituals: { morning: string | null; evening: string | null; weekly: string | null };
   /** "paused" stops every device's hands at once, whatever each app says. */
   hands: "on" | "paused";
-  /** Where alerts go: "telegram", "both" (push and Telegram) or "push" (Telegram only when no push got through). */
-  alerts: AlertChannel;
   /** How midna reaches the user: its apps, or iMessage. */
   delivery: DeliveryMode;
 }
@@ -55,7 +53,6 @@ export const DEFAULT_SETTINGS: Settings = {
   quietHours: { start: "23:00", end: "08:00" },
   rituals: { morning: "0 8 * * *", evening: "0 21 * * *", weekly: "0 18 * * 0" },
   hands: "on",
-  alerts: "both",
   delivery: "app",
 };
 

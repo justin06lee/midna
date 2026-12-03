@@ -77,7 +77,7 @@ export function Computer() {
 
       <Section
         title="What midna may do"
-        footer="Ask: midna asks first, each time, here, in the chat and on Telegram; the first answer wins, and none in 2 minutes means no. In ask mode, anything that changes something asks first even when it's On."
+        footer="Ask: midna asks first, each time, here and in the chat; the first answer wins, and none in 2 minutes means no. In ask mode, anything that changes something asks first even when it's On."
       >
         <Group>
           {available.map((c) => {

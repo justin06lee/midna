@@ -3,14 +3,12 @@ import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "@midna/core";
-import { IMSG_CLIENT, isAlert, plainText, type Alarm, type Delivery, type FocusRules, type OutboxItem, type PushRegistration, type PushState } from "@midna/protocol";
+import { IMSG_CLIENT, isAlert, plainText, type Alarm, type FocusRules, type OutboxItem, type PushRegistration, type PushState } from "@midna/protocol";
 
 /**
  * Push notifications to the iPhone app, through Apple's push service (APNs)
- * with a token-signing (.p8) key. Alerts, as Telegram's alerts mode
- * carries them, and midna's replies to what was said on the phone; the
- * alerts setting says whether Telegram sends alerts too, or only what no
- * push carried.
+ * with a token-signing (.p8) key: alerts (isAlert), and midna's replies to
+ * what was said on the phone.
  */
 
 /** `push.apns` in config.json. The key stays a private file beside the database. */
@@ -42,8 +40,6 @@ export type ApnsTransport = (env: Environment, token: string, headers: Record<st
 /** A signed provider token lives an hour; Apple refuses a new one more than every 20 min, so keep each for 40. */
 const JWT_TTL_MS = 40 * 60_000;
 const SEND_TIMEOUT_MS = 10_000;
-/** The longest a bridge waits on a push's answer. */
-export const MAX_DELIVERY_WAIT_MS = 15_000;
 /** APNs takes 4 KB of payload; the text is cut well inside that. */
 const BODY_MAX = 1_200;
 
@@ -74,7 +70,7 @@ export const PHONE_CLIENT = "mobile";
  * Whether an outbox item goes to the phones: every alert, and a chat reply
  * when the user last wrote from the phone — the app is closed or away by the
  * time most replies come, and nothing else tells them one came. A reply to
- * what was said on the desktop, Telegram or the CLI arrives there.
+ * what was said on the desktop or the CLI arrives there.
  */
 export function wantsPush(item: Pick<OutboxItem, "kind" | "priority" | "conversationId">, lastUserClient: (conversationId: string) => string | null): boolean {
   if (isAlert(item)) return true;
@@ -198,14 +194,12 @@ export interface PushOptions {
   transport?: ApnsTransport;
 }
 
-/** Sends each alert to every registered phone, and answers bridges asking whether a push carried it. */
+/** Sends each alert to every registered phone, and records what became of it. */
 export class PushSender {
   private readonly store: Store;
   private readonly apns: ReturnType<typeof loadApns>;
   private readonly transport: ApnsTransport;
   private jwt: { token: string; at: number } | null = null;
-  /** Pushes Apple hasn't answered yet, by outbox id. */
-  private readonly inflight = new Map<number, Promise<PushState>>();
 
   constructor(opts: PushOptions) {
     this.store = opts.store;
@@ -227,26 +221,20 @@ export class PushSender {
   }
 
   /**
-   * A released outbox item: push it if the phones want it (wantsPush) and the
-   * alerts setting wants pushes. `fallback`: iMessage couldn't carry it, so
-   * the phone gets it whatever wantsPush says.
+   * A released outbox item: push it if the phones want it (wantsPush).
+   * `fallback`: iMessage couldn't carry it, so the phone gets it whatever
+   * wantsPush says.
    */
   onOutbox(item: OutboxItem, fallback = false): void {
-    if (this.store.settings().alerts === "telegram" || !(fallback || wantsPush(item, (c) => this.store.log.lastUserClient(c)))) return;
+    if (!(fallback || wantsPush(item, (c) => this.store.log.lastUserClient(c)))) return;
     const tokens = this.store.push.tokens();
     if (!this.apns || !tokens.length) {
       this.store.push.record(item.id, "none", this.apns ? "no phone registered" : "no APNs key");
       return;
     }
     this.store.push.record(item.id, "pending");
-    const sending = this.send(item, tokens).catch((err) => {
+    void this.send(item, tokens).catch((err) => {
       console.error(`[midna] push: outbox #${item.id}: ${(err as Error).message}`);
-      return "failed" as const;
-    });
-    this.inflight.set(item.id, sending);
-    void sending.then((state) => {
-      this.inflight.delete(item.id);
-      return state;
     });
   }
 
@@ -357,14 +345,4 @@ export class PushSender {
     return this.jwt.token;
   }
 
-  /** How an outbox item is delivered; under "push", waits up to `waitMs` for Apple's answer. */
-  async delivery(outboxId: number, waitMs = 0): Promise<Delivery> {
-    const channel = this.store.settings().alerts;
-    const pending = this.inflight.get(outboxId);
-    if (pending && channel === "push" && waitMs > 0) {
-      await Promise.race([pending, Bun.sleep(Math.min(waitMs, MAX_DELIVERY_WAIT_MS))]);
-    }
-    const push = this.store.push.outcome(outboxId)?.state ?? "none";
-    return { channel, push, bridges: channel !== "push" || push !== "sent" };
-  }
 }
