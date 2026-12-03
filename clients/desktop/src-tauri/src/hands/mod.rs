@@ -113,6 +113,8 @@ pub struct Hands {
     pub active: Option<String>,
     /// Bumped with every command, so a lingering indicator knows it has been overtaken.
     generation: u64,
+    /// When a command last started or ended here (epoch ms; 0 when none has): the app doesn't restart to update itself in the middle of a turn's work.
+    pub last_command_ms: u64,
     /// Whether midna's daemon holds a live connection to this device.
     pub connected: bool,
     /// Something Justin should know about the connection (a host key that changed).
@@ -160,6 +162,18 @@ pub struct Link {
     pub http: reqwest::Client,
     pub url: String,
     pub token: String,
+}
+
+/// How long the mouse and keyboard have been left alone, in seconds (0 where that can't be told).
+pub fn left_alone_secs() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        mac::idle_seconds()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0.0
+    }
 }
 
 fn now_ms() -> u64 {
@@ -617,6 +631,7 @@ fn begin(app: &AppHandle, summary: &str, on_screen: bool) {
         let mut h = shared.lock().unwrap();
         h.generation += 1;
         h.active = Some(summary.to_string());
+        h.last_command_ms = now_ms();
     }
     if on_screen {
         show_pill(app);
@@ -625,7 +640,12 @@ fn begin(app: &AppHandle, summary: &str, on_screen: bool) {
 }
 
 fn end(app: &AppHandle) {
-    let generation = app.state::<Shared>().lock().unwrap().generation;
+    let generation = {
+        let shared = app.state::<Shared>();
+        let mut h = shared.lock().unwrap();
+        h.last_command_ms = now_ms();
+        h.generation
+    };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(LINGER).await;

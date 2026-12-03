@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { accountChoices, modelName, thinkingWith, type Connection, type DeviceInfo, type MidnaClient, type Status } from "@midna/protocol";
 import { loadAppearance, setAppearance, type Appearance } from "../appearance";
 import { draftKey, useDraft } from "../drafts";
-import { enableNotifications, inApp, launchAtLogin, testNotification } from "../host";
+import { checkForUpdate, enableNotifications, inApp, installUpdate, launchAtLogin, setAutoUpdate, testNotification } from "../host";
 import { ModelMenu, useModels } from "../ModelMenu";
 import { Button, Group, Icon, Row, Section, Segmented, StateMark, Switch } from "../ui";
+import { updateLine } from "../update";
 import { useNotifications } from "../useNotifications";
+import { useUpdate } from "../useUpdate";
 
 /** "codex, claude:sonnet" as the list it names. */
 const models = (text: string): string[] => text.split(",").map((m) => m.trim()).filter(Boolean);
@@ -186,6 +188,7 @@ export function Settings({
               <Switch label="Open at login" on={atLogin === true} disabled={atLogin === null} onChange={async (on) => setAtLogin(await launchAtLogin(on))} />
             </Row>
           )}
+          {inApp && <UpdateRows />}
         </Group>
       </Section>
 
@@ -257,6 +260,46 @@ function NotificationsRow() {
         </Button>
       )}
     </Row>
+  );
+}
+
+/** This app's version and where it stands on updating itself; and whether it does so by itself. */
+function UpdateRows() {
+  const { update, setUpdate } = useUpdate();
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  if (!update) return null;
+  const working = update.phase === "checking" || update.phase === "downloading";
+  const check = async () => {
+    setBusy(true);
+    setRefused(null);
+    await checkForUpdate().then((u) => u && setUpdate(u), () => {});
+    setBusy(false);
+  };
+  const restart = () => {
+    setRefused(null);
+    void installUpdate().catch((err: unknown) => setRefused(String(err)));
+  };
+  return (
+    <>
+      <Row label={`midna for Mac ${update.current}`} note={refused ?? updateLine(update)}>
+        {update.supported &&
+          (update.phase === "ready" ? (
+            <Button variant="primary" onClick={restart}>
+              Restart Now
+            </Button>
+          ) : (
+            <Button onClick={() => void check()} busy={busy || working}>
+              {update.phase === "failed" ? "Try Again" : "Check Now"}
+            </Button>
+          ))}
+      </Row>
+      {update.supported && (
+        <Row label="Update automatically" note="Checks every few hours, and restarts midna when it isn't using this Mac and you aren't looking at it.">
+          <Switch label="Update automatically" on={update.auto} onChange={async (on) => setUpdate(await setAutoUpdate(on))} />
+        </Row>
+      )}
+    </>
   );
 }
 

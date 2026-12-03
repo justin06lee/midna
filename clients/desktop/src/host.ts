@@ -293,3 +293,42 @@ export async function onHands(listener: () => void): Promise<() => void> {
   if (!inApp) return () => {};
   return (await import("@tauri-apps/api/event")).listen("hands", listener);
 }
+
+// ── keeping itself up to date (src-tauri/src/update.rs) ──────────────────
+
+/** Where the app stands on updating itself. */
+export interface UpdateView {
+  /** This app's version. */
+  current: string;
+  /** Whether this build updates itself at all, and why not when it doesn't. */
+  supported: boolean;
+  why: string | null;
+  /** Updating by itself is on. */
+  auto: boolean;
+  /** "ready": checked and in place the moment this Mac is quiet. */
+  phase: "idle" | "checking" | "downloading" | "ready" | "failed";
+  /** The newer release, once one is known of. */
+  version: string | null;
+  error: string | null;
+  /** When a check last answered (epoch ms). */
+  checked_at: number | null;
+}
+
+/** Null in the browser, which has nothing to update. Asking also tells the app its window loaded: a new version came up. */
+export async function updateStatus(): Promise<UpdateView | null> {
+  return inApp ? (await core()).invoke<UpdateView>("update_status") : null;
+}
+export async function checkForUpdate(): Promise<UpdateView | null> {
+  return inApp ? (await core()).invoke<UpdateView>("update_check") : null;
+}
+/** Restart into the update that is ready; rejects with why when midna is in the middle of something here. */
+export async function installUpdate(): Promise<void> {
+  if (inApp) await (await core()).invoke("update_install");
+}
+export async function setAutoUpdate(on: boolean): Promise<UpdateView | null> {
+  return inApp ? (await core()).invoke<UpdateView>("update_set_auto", { on }) : null;
+}
+export async function onUpdate(listener: (view: UpdateView) => void): Promise<() => void> {
+  if (!inApp) return () => {};
+  return (await import("@tauri-apps/api/event")).listen<UpdateView>("update", (e) => listener(e.payload));
+}

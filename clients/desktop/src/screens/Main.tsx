@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Connection, Overview } from "@midna/protocol";
 import { draftKey } from "../drafts";
-import { enableNotifications, inApp, macTitleBar, onNotificationOpen, openTerminal, setHandsPaused } from "../host";
+import { enableNotifications, inApp, installUpdate, macTitleBar, onNotificationOpen, openTerminal, setHandsPaused } from "../host";
 import { useHands } from "../useHands";
 import { useNotifications } from "../useNotifications";
+import { useUpdate } from "../useUpdate";
 import { ModelMenu } from "../ModelMenu";
 import { Banner, Button, Icon, Loading, Mark } from "../ui";
 import { useMidna } from "../useMidna";
@@ -42,6 +43,9 @@ export function Main({ connection, onDisconnect, onUnpaired }: { connection: Con
   const [askedNotifications, setAskedNotifications] = useState(false);
   const { notifications } = useNotifications(askedNotifications);
   const notificationsOff = notifications?.state === "ask" || notifications?.state === "off";
+  // A newer version, checked and waiting for a quiet moment to restart into (asking is also how this one says it came up).
+  const { update } = useUpdate();
+  const [restartRefused, setRestartRefused] = useState<string | null>(null);
 
   useEffect(() => {
     if (m.link === "unpaired") onUnpaired();
@@ -185,6 +189,18 @@ export function Main({ connection, onDisconnect, onUnpaired }: { connection: Con
             }
           >
             <span className="font-medium">Notifications are off on this computer.</span> <span className="text-dim">You won't hear when midna replies or needs you.</span>
+          </Banner>
+        )}
+        {update?.phase === "ready" && (
+          <Banner
+            actions={
+              <Button size="sm" variant="primary" onClick={() => void installUpdate().catch((err: unknown) => setRestartRefused(String(err)))}>
+                Restart Now
+              </Button>
+            }
+          >
+            <span className="font-medium">midna {update.version} is ready.</span>{" "}
+            <span className="text-dim">{restartRefused ?? (update.auto ? "It restarts by itself when this Mac is quiet." : "Restart to use it.")}</span>
           </Banner>
         )}
         {brain?.ok === false && (

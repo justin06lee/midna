@@ -7,10 +7,12 @@
 //! left for Rust is what a web view can't do: run that binary, remember the
 //! connection, open a terminal for a sign-in, put the files midna sends where
 //! the user can use them, and keep a tray icon so midna can still reach you
-//! with the window closed. And be midna's hands on this computer (`hands`).
+//! with the window closed. And be midna's hands on this computer (`hands`),
+//! and keep itself up to date (`update`).
 
 mod hands;
 mod notify;
+mod update;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -52,6 +54,9 @@ fn sidecar() -> Result<PathBuf, String> {
 /// (`kits/`), for installing midna on a machine unlike this one.
 #[tauri::command]
 async fn midna(app: AppHandle, args: Vec<String>, on_line: Channel<String>) -> Result<RunResult, String> {
+    // The app doesn't restart to update itself while this runs: it may be setting a machine up.
+    let installs = app.state::<update::Installs>();
+    let _running = update::InstallGuard::new(&installs.0);
     let mut cmd = tokio::process::Command::new(sidecar()?);
     cmd.args(&args)
         .stdin(Stdio::null())
@@ -415,15 +420,25 @@ pub fn run() {
             hands::relaunch,
             notify::notifications_status,
             notify::notifications_enable,
-            notify::notifications_test
+            notify::notifications_test,
+            update::update_status,
+            update::update_check,
+            update::update_install,
+            update::update_set_auto
         ])
         .setup(|app| {
+            // First: an update that didn't come up is put back before anything else starts.
+            if update::started(app.handle()) {
+                std::process::exit(0);
+            }
             app.manage(hands::init(app.handle()));
             app.manage(hands::conn::Poke(std::sync::Arc::new(tokio::sync::Notify::new())));
             hands::conn::start(app.handle().clone());
             // What midna says reaches the user from here, window open or not.
             app.manage(notify::Notifications::default());
             notify::start(app.handle().clone());
+            // And keeps itself up to date (update.rs).
+            update::start(app.handle().clone());
             // ⌃⌥⌘P pauses or resumes midna's hands from anywhere; a registered hotkey needs no Input Monitoring.
             {
                 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};

@@ -349,6 +349,11 @@ const QUIET: f64 = 2.0;
 /// Slack between posting an event and the system counting it.
 const SLACK: f64 = 0.15;
 
+/// How long the mouse and keyboard have been left alone, midna's own events counted as use.
+pub fn idle_seconds() -> f64 {
+    unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, ANY_INPUT) }
+}
+
 /// Whether the user is using the mouse or keyboard: the latest input is
 /// under two seconds old, and isn't one of midna's own events.
 pub fn user_active() -> bool {
