@@ -46,6 +46,12 @@ describe("systemPrompt", () => {
     expect(bare).not.toContain("# The user's computers");
   });
 
+  test("treats memory as supplementary, never the source of truth", () => {
+    const a = systemPrompt(settings, env);
+    expect(a).toContain("Memory is supplementary, never the source of truth.");
+    expect(a).toContain("When the source disagrees with memory, the source wins");
+  });
+
   test("says how to keep the user's money only where their ledger is set up", () => {
     const withLedger = systemPrompt(settings, env, { ledger: true });
     expect(withLedger).toContain("# Money");
