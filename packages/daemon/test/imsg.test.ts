@@ -156,7 +156,8 @@ describe("AppleScript", () => {
   test("with an account, only that one; a file under ~ is found from the home folder", () => {
     const s = sendScript({ to: JUSTIN_EMAIL, account: "midna@icloud.com" }, { file: "~/Pictures/midna/7-x-a.png" });
     expect(s).toContain('and description is "midna@icloud.com"');
-    expect(s).toContain('send (POSIX file ((POSIX path of (path to home folder)) & "Pictures/midna/7-x-a.png")) to participant "justin@example.com" of svc');
+    expect(s.startsWith('set f to POSIX file ((POSIX path of (path to home folder)) & "Pictures/midna/7-x-a.png")\ntell application "Messages"')).toBe(true);
+    expect(s).toContain('send f to participant "justin@example.com" of svc');
   });
 });
 
@@ -329,8 +330,8 @@ describe("the bridge: out", () => {
     expect(mac.calls.map((c) => c.op)).toEqual(["script", "file_write", "script", "script"]);
     const write = mac.calls[1]!;
     expect(write.args).toMatchObject({ attachmentId: a.id, mode: "overwrite" });
-    expect(String(write.args.path)).toMatch(/^~\/Pictures\/midna\/1-.{8}-plan\.pdf$/);
-    expect(mac.sends()[1]).toContain(`(POSIX file ((POSIX path of (path to home folder)) & "${String(write.args.path).slice(2)}"))`);
+    expect(String(write.args.path)).toMatch(/^~\/Pictures\/midna\/1-.{8}\/plan\.pdf$/);
+    expect(mac.sends()[1]).toContain(`set f to POSIX file ((POSIX path of (path to home folder)) & "${String(write.args.path).slice(2)}")`);
     expect(mac.sends()[2]).toContain('send "and another thing"');
   });
 

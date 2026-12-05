@@ -154,8 +154,13 @@ export function sendScript(imsg: Pick<Imsg, "to" | "account">, what: { text: str
   const account = imsg.account
     ? `set svc to 1st account whose service type = iMessage and enabled is true and description is ${asString(imsg.account)}`
     : "set svc to 1st account whose service type = iMessage and enabled is true";
-  const payload = "text" in what ? asString(what.text) : `(POSIX file ${asPath(what.file)})`;
+  // A file is made into a reference here, outside the tell: the script
+  // (not sandboxed Messages) resolves the path, so Messages is handed the
+  // file with leave to read it. Resolved inside the tell, Messages answers
+  // "sent" and sends nothing (macOS 26).
+  const payload = "text" in what ? asString(what.text) : "f";
   return [
+    ...("file" in what ? [`set f to POSIX file ${asPath(what.file)}`] : []),
     'tell application "Messages"',
     "  try",
     `    ${account}`,
@@ -437,7 +442,8 @@ export class ImsgBridge {
     const text = renderImsg(item);
     if (text) await this.run("script", { language: "applescript", source: sendScript(c, { text }) });
     for (const a of item.attachments) {
-      const file = `${c.stage}/${item.id}-${a.id.replace(/^att_/, "").slice(0, 8)}-${safeName(a.name)}`;
+      // A folder of its own, so the file arrives under its own name.
+      const file = `${c.stage}/${item.id}-${a.id.replace(/^att_/, "").slice(0, 8)}/${safeName(a.name)}`;
       await this.run("file_write", { path: file, attachmentId: a.id, mode: "overwrite" });
       await this.run("script", { language: "applescript", source: sendScript(c, { file }) });
     }
