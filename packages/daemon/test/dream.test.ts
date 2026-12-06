@@ -1,0 +1,156 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { DREAM_REASON, type DreamStats } from "@midna/core";
+import { DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
+import { startDaemon, type RunningDaemon } from "../src/index.ts";
+
+/**
+ * The nightly dream end to end (docs/memory.md): the 02:00 wakeup, its one
+ * model turn with its own prompt in ask mode, only read-only tools served to
+ * it, its verdicts applied under core's guards, the report kept, and the
+ * morning brief told only when it matters. The model is a stand-in that
+ * answers with the verdicts each test gives it.
+ */
+
+const runs: BrainRun[] = [];
+let answer: (run: BrainRun, tools: Client) => Promise<string> = async () => "[]";
+
+const fakeBrain: Brain = async (run) => {
+  runs.push(run);
+  const tools = new Client({ name: "fake-brain", version: "0" });
+  await tools.connect(new StreamableHTTPClientTransport(new URL(run.mcp.url), { requestInit: { headers: { authorization: `Bearer ${run.mcp.token}` } } }));
+  try {
+    return { text: await answer(run, tools), sessionId: `s-${runs.length}`, sessionCostUsd: 0.04 * runs.length };
+  } finally {
+    await tools.close();
+  }
+};
+
+let home: string;
+let daemon: RunningDaemon;
+
+beforeAll(async () => {
+  home = mkdtempSync(join(tmpdir(), "midna-dream-"));
+  daemon = await startDaemon({ home, port: 17000 + Math.floor(Math.random() * 20000), brain: fakeBrain, tickMs: 50, introDelayMs: -1 });
+  daemon.store.updateSettings({ quietHours: null, model: "claude:opus", timezone: "Asia/Seoul" });
+});
+
+afterAll(async () => {
+  await daemon.stop();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const DAY = 86_400_000;
+/** The dream's own wakeup, due now: the scheduler runs it. */
+const dreamNow = () => {
+  const w = daemon.store.db.query("SELECT id FROM wakeups WHERE reason = $r AND status = 'pending'").get({ r: DREAM_REASON }) as { id: number };
+  daemon.store.db.query("UPDATE wakeups SET due_at = $now WHERE id = $id").run({ now: Date.now(), id: w.id });
+};
+async function until<T>(what: string, fn: () => T | undefined | null | false, ms = 5_000): Promise<T> {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(20)) {
+    const v = fn();
+    if (v) return v;
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+describe("the memory dream", () => {
+  test("scheduled at 02:00 in place of the old upkeep", () => {
+    const rows = daemon.store.db.query("SELECT reason, kind, cron FROM wakeups WHERE kind IN ('ritual','system') AND status = 'pending' ORDER BY reason").all();
+    expect(rows).toContainEqual({ reason: "memory dream", kind: "system", cron: "0 2 * * *" });
+    expect(rows.map((r) => (r as { reason: string }).reason)).not.toContain("memory maintenance");
+  });
+
+  test("one model turn reads tonight's facts with only read-only tools; its verdicts are applied, and the report kept", async () => {
+    const s = daemon.store;
+    const task = s.planning.saveTask({ title: "Renew the passport" });
+    s.planning.saveTask({ status: "done" }, task.id);
+    const stale = s.memory.remember({ content: "Still has to renew the passport", kind: "context", importance: 7, links: [{ entity: "task", id: task.id }] }, Date.now() - 12 * DAY);
+    const pinned = s.memory.remember({ content: "Lives in Seoul", kind: "identity", importance: 9, pinned: true }, Date.now() - 60 * DAY);
+    const ok = s.memory.remember({ content: "Brother is called Daniel", kind: "relationship", importance: 6 }, Date.now() - 30 * DAY);
+    const copy1 = s.memory.remember({ content: "Prefers deep work before noon", kind: "preference", importance: 5 }, Date.now() - 20 * DAY);
+    const copy2 = s.memory.remember({ content: "Prefers deep work before noon.", kind: "preference", importance: 5 }, Date.now() - 2 * DAY);
+    let served: string[] = [];
+    let mutated = "";
+    answer = async (run, tools) => {
+      served = (await tools.listTools()).tools.map((t) => t.name).sort();
+      // A mutating tool isn't there to call.
+      mutated = String(((await tools.callTool({ name: "memory_forget", arguments: { id: ok.id, reason: "x" } })) as { content: Array<{ text: string }> }).content[0]?.text);
+      return `Checked.\n\`\`\`json\n${JSON.stringify([
+        { id: stale.id, action: "archive", reason: "the task is done: status lives in the task", evidence: `task #${task.id} is done` },
+        { id: pinned.id, action: "revise", content: "Lives in San Francisco", reason: "contradicted by a message" },
+        { id: ok.id, action: "verify", reason: "said again", evidence: "the user said on Dec 2 'my brother Daniel'" },
+      ])}\n\`\`\``;
+    };
+    const before = runs.length;
+    dreamNow();
+    const dream = await until("the dream", () => s.dreams.latest());
+    const run = runs[before]!;
+    expect(runs.length).toBe(before + 1);
+    expect(run).toMatchObject({ model: DREAM_MODEL, mode: "ask" });
+    expect(run.systemPrompt).toStartWith("You are the memory keeper of midna");
+    expect(run.prompt).toContain(`### #${stale.id}: Still has to renew the passport`);
+    expect(run.prompt).toContain(`about task #${task.id} "Renew the passport": done`);
+    // No state note, no ledger: the packet is the whole prompt.
+    expect(run.prompt).not.toContain("# Current state");
+    expect(run.ledger).toBeUndefined();
+    expect(served).toEqual([...DREAM_TOOLS].sort());
+    expect(mutated).toMatch(/not found|unknown/i);
+    expect(s.memory.get(ok.id)!.archived_at).toBeNull();
+
+    // The verdicts, under the guards.
+    expect(s.memory.get(stale.id)!.archive_reason).toBe("dream: the task is done: status lives in the task");
+    expect(s.memory.get(pinned.id)).toMatchObject({ archived_at: null, content: "Lives in Seoul" });
+    expect(s.memory.get(pinned.id)!.flag).toContain('would revise to "Lives in San Francisco"');
+    expect(s.memory.get(ok.id)!.verified_by).toBe("dream: the user said on Dec 2 'my brother Daniel'");
+    // The free part: the older copy archived before the model ran.
+    expect(s.memory.get(copy1.id)!.archive_reason).toBe(`dream: duplicate of #${copy2.id}`);
+
+    expect(dream).toMatchObject({ model: DREAM_MODEL, notable: 1, error: null });
+    expect(dream.cost_usd).toBeCloseTo(0.04 * runs.length, 5);
+    const stats = JSON.parse(dream.stats!) as DreamStats;
+    expect(stats).toMatchObject({ duplicates: 1, wrong: 1, flagged: 1 });
+    expect(stats.reviewed).toBeGreaterThanOrEqual(3);
+    expect(dream.report).toContain(`- archived #${stale.id} "Still has to renew the passport": the task is done: status lives in the task`);
+    expect(dream.report).toContain(`- flagged pinned #${pinned.id} "Lives in Seoul" for the user`);
+    // The dream comes round again tomorrow night.
+    await until("next dream", () => daemon.store.db.query("SELECT 1 FROM wakeups WHERE reason = $r AND status = 'pending'").get({ r: DREAM_REASON }));
+  });
+
+  test("the morning brief hears of a notable dream; recall cites and dates what it returns", async () => {
+    const s = daemon.store;
+    let brief = "";
+    let recalled: Array<Record<string, unknown>> = [];
+    answer = async (run, tools) => {
+      if (run.prompt.includes("Morning brief")) {
+        recalled = JSON.parse(((await tools.callTool({ name: "recall", arguments: { query: "brother daniel" } })) as { content: Array<{ text: string }> }).content[0]!.text);
+        const report = JSON.parse(((await tools.callTool({ name: "memory_dream_report", arguments: {} })) as { content: Array<{ text: string }> }).content[0]!.text);
+        expect(report.flagged.map((f: { content: string }) => f.content)).toEqual(["Lives in Seoul"]);
+        brief = run.prompt;
+      }
+      return "ok";
+    };
+    s.schedule.add({ dueAt: Date.now(), reason: "morning brief", kind: "ritual", createdBy: "system", tz: "Asia/Seoul" });
+    await until("the brief", () => brief);
+    expect(brief).toContain("Last night's memory dream changed something that may matter");
+    expect(brief).toContain("flagged pinned");
+    expect(recalled[0]).toMatchObject({ content: "Brother is called Daniel", confidence: "high", age: "4 weeks ago" });
+    expect(String(recalled[0]!.verified)).toStartWith("today, by dream: the user said on Dec 2");
+  });
+
+  test("a model answer that isn't verdicts changes nothing, and says so", async () => {
+    const s = daemon.store;
+    const f = s.memory.remember({ content: "Is going to Busan next weekend", kind: "context", importance: 4 }, Date.now() - 9 * DAY);
+    answer = async () => "I couldn't decide.";
+    const last = s.dreams.latest()!.id;
+    dreamNow();
+    const dream = await until("the dream", () => (s.dreams.latest()!.id !== last ? s.dreams.latest() : null));
+    expect(s.memory.get(f.id)!.archived_at).toBeNull();
+    expect(dream.report).toContain("the model pass was skipped: its answer wasn't a JSON array, so nothing changed");
+    expect(dream.notable).toBe(0);
+  });
+});

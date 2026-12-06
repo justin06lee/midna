@@ -1,6 +1,33 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { MAIN, HOUR, contextSections, fmt, logTail, pinnedFacts, renderNow, type ContextSection, type Message, type Store, type Wakeup } from "@midna/core";
+import {
+  DREAM_BATCH,
+  DREAM_CRON,
+  DREAM_MAX_USD,
+  DREAM_REASON,
+  MAIN,
+  HOUR,
+  applyDecisions,
+  archiveDuplicates,
+  contextSections,
+  fmt,
+  logTail,
+  measure,
+  notable,
+  packet,
+  parseDecisions,
+  pickBatch,
+  pinnedFacts,
+  renderNow,
+  renderReport,
+  type ContextSection,
+  type DreamChange,
+  type DreamPick,
+  type DreamRecord,
+  type Message,
+  type Store,
+  type Wakeup,
+} from "@midna/core";
 import { EVENT_WINDOW_MS, type Account, type Attachment, type BrainHealth, type EventReceipt, type InReplyTo, type ReplyFallback, type ReplyRef } from "@midna/protocol";
 import { capKey, otherAccount } from "./accounts.ts";
 import { liftLocalImages, workspaceCopy } from "./attachments.ts";
@@ -8,7 +35,7 @@ import { BrainCappedError, BrainError, Inbox, resolveModel, yagamiBrain, type Br
 import { brainProblem, checkBrainLive, howToSignIn, type BrainProblem } from "./check.ts";
 import type { HandsHandle } from "./hands.ts";
 import { isHermes, type TurnFile } from "./hermes.ts";
-import { INTRODUCTION, devicesSection, eventsTask, jobTask, midTurnNote, ownTask, replyNote, stateNote, systemPrompt, took, wakeupPrompt, wakeupsPrompt, type Environment } from "./prompt.ts";
+import { DREAM_SYSTEM, INTRODUCTION, devicesSection, dreamPrompt, eventsTask, jobTask, midTurnNote, ownTask, replyNote, stateNote, systemPrompt, took, wakeupPrompt, wakeupsPrompt, type Environment } from "./prompt.ts";
 import { ruriTurn } from "./ruriTurns.ts";
 
 export interface AssistantOptions {
@@ -76,6 +103,11 @@ export interface BrainChoice {
   model: string;
   account?: Account;
 }
+
+/** The nightly dream's model on Claude: cheap and careful enough to read facts against the records. */
+export const DREAM_MODEL = "claude:sonnet";
+/** The morning brief hears of a notable dream this long after it ran. */
+const DREAM_NEWS_MS = 20 * HOUR;
 
 /** A model session in flight, and what it is doing, so the user's next message can reach it or interrupt it. */
 interface Turn {
@@ -487,7 +519,23 @@ export class Assistant {
   }
 
   /** One model session, start to finish, recorded as an episode. */
-  private async episode(e: { kind: "chat" | "wakeup"; conversationId?: string; wakeupId?: number; prompt: string; model: string; account?: Account; resume?: string; turn?: Turn; files?: TurnFile[] }) {
+  private async episode(e: {
+    kind: "chat" | "wakeup";
+    conversationId?: string;
+    wakeupId?: number;
+    prompt: string;
+    model: string;
+    account?: Account;
+    resume?: string;
+    turn?: Turn;
+    files?: TurnFile[];
+    /** A system prompt of its own (the dream's), in place of midna's. */
+    system?: string;
+    /** The prompt as given: no state note, no ledger. */
+    bare?: boolean;
+    /** The mode this turn runs in, whatever the setting. */
+    mode?: "autonomous" | "ask";
+  }) {
     const { store, opts } = this;
     return this.slot(async () => {
       const abort = e.turn?.abort ?? new AbortController();
@@ -506,11 +554,11 @@ export class Assistant {
       const hermes = isHermes(e.model);
       const approve = opts.approve;
       // The ledger's tools go to the brains that take a second MCP server; Hermes keeps its own.
-      const kog = hermes ? null : ((await opts.ledger?.command().catch(() => null)) ?? null);
+      const kog = hermes || e.bare ? null : ((await opts.ledger?.command().catch(() => null)) ?? null);
       try {
         const result = await this.brain({
-          prompt: hermes ? e.prompt : `${e.prompt}\n\n${stateNote(renderNow(store, now), state, e.resume ? this.stateSeen.get(e.resume) : undefined)}`,
-          systemPrompt: hermes ? hermesInstructions(e.kind) : systemPrompt(settings, opts.env, { pinned: pinnedFacts(store), hands: devices.length > 0, vault: hasGhostly(opts.env.home), ledger: kog !== null, midTurn: midTurnBrain(e.model) }),
+          prompt: hermes || e.bare ? e.prompt : `${e.prompt}\n\n${stateNote(renderNow(store, now), state, e.resume ? this.stateSeen.get(e.resume) : undefined)}`,
+          systemPrompt: e.system ?? (hermes ? hermesInstructions(e.kind) : systemPrompt(settings, opts.env, { pinned: pinnedFacts(store), hands: devices.length > 0, vault: hasGhostly(opts.env.home), ledger: kog !== null, midTurn: midTurnBrain(e.model) })),
           ...(e.files?.length ? { files: e.files } : {}),
           ...(approve ? { onApproval: (req: { summary: string; tool?: string }) => approve(req, { episodeId, signal: abort.signal }) } : {}),
           model: e.model,
@@ -519,7 +567,7 @@ export class Assistant {
           cwd: opts.env.workspace,
           mcp: { url: opts.mcp.url(episodeId), token: opts.mcp.token },
           ...(kog && opts.ledger ? { ledger: { command: kog, url: opts.ledger.url } } : {}),
-          mode: settings.mode,
+          mode: e.mode ?? settings.mode,
           signal: abort.signal,
           ...(e.turn?.inbox ? { inbox: e.turn.inbox } : {}),
           onActivity: (tool, detail) => {
@@ -537,7 +585,7 @@ export class Assistant {
           ...(u ? { tokens: { input: u.input_tokens, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, output: u.output_tokens } } : {}),
         });
         this.healthy();
-        if (result.sessionId && !hermes) this.sawState(result.sessionId, state);
+        if (result.sessionId && !hermes && !e.bare) this.sawState(result.sessionId, state);
         return { ...result, episodeId };
       } catch (err) {
         // What the cut-off turn had already done, for the brain that takes over.
@@ -582,7 +630,8 @@ export class Assistant {
         return "done";
       }
       if (w.kind === "system") {
-        this.maintenance(w.reason);
+        if (w.reason === DREAM_REASON) await this.dream(w);
+        else this.maintenance(w.reason);
         return "done";
       }
       // While every model is at its usage limit, it waits for the first to reset rather than failing.
@@ -659,6 +708,7 @@ export class Assistant {
   /** What a wakeup that another program caused is about: the events it delivers, or how a job ended. */
   private taskOf(w: Wakeup, tz: string): string | undefined {
     const { store } = this;
+    if (w.kind === "ritual" && w.reason === "morning brief") return this.briefTask(w, tz);
     const heard = store.inbound.forWakeup(w.id);
     if (heard.length) return eventsTask(heard.map((e) => ({ ...e, at: fmt(e.received_at, tz) })));
     const job = store.jobs.forWakeup(w.id);
@@ -823,6 +873,95 @@ export class Assistant {
     return n;
   }
 
+  /**
+   * The morning brief, with last night's dream when it changed something
+   * that matters (a fact of weight, a pinned one flagged, a contradiction):
+   * a line for the user only if it is worth one.
+   */
+  private briefTask(w: Wakeup, tz: string): string | undefined {
+    const d = this.store.dreams.latest();
+    if (!d?.notable || !d.report || d.started_at < w.due_at - DREAM_NEWS_MS) return undefined;
+    return `${ownTask(w.reason, w.kind, fmt(w.due_at, tz))}
+
+Last night's memory dream changed something that may matter (memory_dream_report has it all):
+${d.report}
+
+Mention it in one line only if the user should know or decide something: a pinned fact flagged for them to confirm, or something about them that changed. Housekeeping (duplicates, stale entries archived) isn't worth their attention.`;
+  }
+
+  /** Who dreams: Sonnet on the Claude account the brain would use now; another harness its own model; nobody under Hermes or while every model is capped. */
+  private dreamBrain(): BrainChoice | { skip: string } {
+    const pick = this.activeBrain();
+    if (!pick) return { skip: "every model is at its usage limit" };
+    if (isHermes(pick.model)) return { skip: "the brain is Hermes, which keeps its own memory" };
+    return resolveModel(pick.model).provider === "claude" ? { model: DREAM_MODEL, ...(pick.account ? { account: pick.account } : {}) } : { model: pick.model };
+  }
+
+  /**
+   * The nightly dream (docs/memory.md): fade, archive duplicates, then one
+   * bounded model turn reads tonight's batch against the records, and its
+   * verdicts are applied under core's guards. Recorded with its report.
+   * Never throws: a failed model pass leaves memory as the free part left it.
+   */
+  async dream(w: Wakeup, now = Date.now()): Promise<DreamRecord | null> {
+    const { store } = this;
+    const tz = store.settings().timezone;
+    const previous = store.dreams.latest();
+    const id = store.dreams.start(now);
+    const changes: DreamChange[] = [];
+    let batch: DreamPick[] = [];
+    let faded = 0;
+    let duplicates = 0;
+    let episodeId: number | null = null;
+    let model: string | null = null;
+    let costUsd: number | null = null;
+    let skipped: string | undefined;
+    let error: string | null = null;
+    let looked = false;
+    try {
+      faded = store.memory.fade(now);
+      const dups = archiveDuplicates(store, now);
+      duplicates = dups.length;
+      changes.push(...dups);
+      // A dream that cost too much halves the next one.
+      const size = previous?.cost_usd != null && previous.cost_usd > DREAM_MAX_USD ? Math.floor(DREAM_BATCH / 2) : DREAM_BATCH;
+      batch = pickBatch(store, now, size);
+      const brain = this.dreamBrain();
+      if (!batch.length) skipped = "nothing to look at";
+      else if ("skip" in brain) skipped = brain.skip;
+      else {
+        model = brain.model;
+        const r = await this.episode({
+          kind: "wakeup",
+          wakeupId: w.id,
+          prompt: dreamPrompt(packet(store, batch, now)),
+          model: brain.model,
+          ...(brain.account ? { account: brain.account } : {}),
+          system: DREAM_SYSTEM,
+          bare: true,
+          mode: "ask",
+        });
+        episodeId = r.episodeId;
+        costUsd = (store.db.query("SELECT cost_usd FROM episodes WHERE id = $id").get({ id: r.episodeId }) as { cost_usd: number | null } | null)?.cost_usd ?? null;
+        const decisions = parseDecisions(r.text);
+        if (!decisions) skipped = "its answer wasn't a JSON array, so nothing changed";
+        else {
+          changes.push(...applyDecisions(store, decisions, batch.map((p) => p.fact.id), Date.now()));
+          looked = true;
+        }
+      }
+    } catch (err) {
+      error = String((err as Error).message ?? err);
+      skipped ??= `it failed: ${error}`;
+    }
+    const wrong = changes.filter((c) => c.applied && (c.action === "archive" || c.action === "merge" || c.action === "revise")).length;
+    const stats = { ...measure(store, Date.now()), reviewed: looked ? batch.length : 0, wrong, faded, duplicates, batch: batch.length };
+    const report = renderReport({ at: now, tz, changes, stats, model, costUsd, ...(skipped ? { skipped } : {}) });
+    store.dreams.finish(id, { episodeId, model, costUsd, stats, changes, report, notable: notable(changes), error });
+    console.log(`[midna] ${report.split("\n")[0]}${skipped ? ` (model pass skipped: ${skipped})` : ""}`);
+    return store.dreams.latest();
+  }
+
   /** Deterministic upkeep that needs no model. */
   maintenance(job: string): void {
     if (job === "memory maintenance") {
@@ -835,14 +974,15 @@ export class Assistant {
   ensureRituals(): void {
     const { store } = this;
     const s = store.settings();
+    // The dream took over the nightly upkeep (fading included), at 02:00.
+    const upkeep = store.schedule.ritual("memory maintenance");
+    if (upkeep) store.schedule.cancel(upkeep.id);
+    // midna's own memory is kept whatever the brain, so the dream runs under Hermes too.
+    const wanted: Array<[string, string | null, "ritual" | "system"]> = [[DREAM_REASON, DREAM_CRON, "system"]];
     // Hermes runs the rituals (its brief and the migrated midna:* jobs); midna's stay as they were.
-    if (isHermes(s.model)) return;
-    const wanted: Array<[string, string | null, "ritual" | "system"]> = [
-      ["morning brief", s.rituals.morning, "ritual"],
-      ["evening review", s.rituals.evening, "ritual"],
-      ["weekly review", s.rituals.weekly, "ritual"],
-      ["memory maintenance", "30 3 * * *", "system"],
-    ];
+    if (!isHermes(s.model)) {
+      wanted.push(["morning brief", s.rituals.morning, "ritual"], ["evening review", s.rituals.evening, "ritual"], ["weekly review", s.rituals.weekly, "ritual"]);
+    }
     for (const [reason, cron, kind] of wanted) {
       const existing = store.schedule.ritual(reason);
       if (existing && existing.cron === cron) continue;

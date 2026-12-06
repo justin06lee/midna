@@ -9,6 +9,11 @@ import { DAY } from "./time.ts";
  * (an active goal, an open commitment, a person). Weak facts are archived —
  * out of recall, not deleted. Contradicted facts are superseded, keeping the
  * history ("lived in X until …").
+ *
+ * Provenance (docs/memory.md): `evidence` says where a fact came from in
+ * words; `verified_at`/`verified_by`, when a source — the user, a row, a
+ * message, never another memory — last confirmed it; `reviewed_at`, when the
+ * nightly dream last looked; `flag`, why a pinned fact needs the user's eyes.
  */
 
 export type FactKind = "identity" | "preference" | "relationship" | "pattern" | "context" | "procedure" | "world";
@@ -28,6 +33,11 @@ export interface Fact {
   use_count: number;
   archived_at: number | null;
   archive_reason: string | null;
+  evidence: string | null;
+  verified_at: number | null;
+  verified_by: string | null;
+  reviewed_at: number | null;
+  flag: string | null;
 }
 
 export interface ScoredFact extends Fact {
@@ -40,6 +50,43 @@ const HALF_LIFE_DAYS = [0, 3, 7, 10, 14, 30, 45, 90, 180, 365, 730];
 /** Below this an unpinned, unlinked fact is archived by maintenance. */
 export const ARCHIVE_BELOW = 0.05;
 
+export type Confidence = "high" | "medium" | "low";
+/** Verified this recently: high confidence. */
+export const FRESH_MS = 30 * DAY;
+/** Verified this recently, or this young and never verified: medium. */
+const KNOWN_MS = 90 * DAY;
+const YOUNG_MS = 14 * DAY;
+
+/**
+ * How far to trust a fact as current: high when a source confirmed it in the
+ * last 30 days (or it is pinned: the user stands behind it), medium within 90
+ * days or while it is young, low when it is older and nothing ever confirmed it.
+ */
+export function confidence(f: Pick<Fact, "pinned" | "verified_at" | "created_at">, now: number): Confidence {
+  if (f.pinned) return "high";
+  if (f.verified_at !== null && now - f.verified_at <= FRESH_MS) return "high";
+  if (f.verified_at !== null && now - f.verified_at <= KNOWN_MS) return "medium";
+  if (now - f.created_at <= YOUNG_MS) return "medium";
+  return "low";
+}
+
+/** Recall's nudge: fresh, verified facts up a little, old unverified ones down. Text match still leads. */
+export function freshness(f: Pick<Fact, "pinned" | "verified_at" | "created_at">, now: number): number {
+  const c = confidence(f, now);
+  return c === "high" ? 1.15 : c === "low" ? 0.85 : 1;
+}
+
+/** "today", "3 days ago", "5 weeks ago", "4 months ago". */
+export function ageOf(ms: number, now: number): string {
+  const days = Math.floor(Math.max(0, now - ms) / DAY);
+  if (days === 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.round(days / 7)} weeks ago`;
+  if (days < 730) return `${Math.round(days / 30)} months ago`;
+  return `${Math.round(days / 365)} years ago`;
+}
+
 export function strength(f: Pick<Fact, "importance" | "pinned" | "last_used_at" | "use_count">, now: number, alive: boolean): number {
   if (f.pinned) return Number.POSITIVE_INFINITY;
   const days = Math.max(0, now - f.last_used_at) / DAY;
@@ -51,14 +98,28 @@ export function strength(f: Pick<Fact, "importance" | "pinned" | "last_used_at" 
 export class Memory {
   constructor(private db: Database) {}
 
+  /**
+   * Store a fact. `evidence` is where it came from, in words; `verifiedBy`
+   * names the source that confirms it now (the user saying it, a row) — a
+   * fact told by the user is verified as it is remembered.
+   */
   remember(
-    input: { content: string; kind: FactKind; importance: number; pinned?: boolean; source?: string; links?: Array<{ entity: LinkEntity; id: number }> },
+    input: {
+      content: string;
+      kind: FactKind;
+      importance: number;
+      pinned?: boolean;
+      source?: string;
+      evidence?: string;
+      verifiedBy?: string;
+      links?: Array<{ entity: LinkEntity; id: number }>;
+    },
     now = Date.now(),
   ): Fact {
     const fact = this.db
       .query(
-        `INSERT INTO facts (content, kind, importance, pinned, source, created_at, last_used_at)
-         VALUES ($content, $kind, $importance, $pinned, $source, $now, $now) RETURNING *`,
+        `INSERT INTO facts (content, kind, importance, pinned, source, evidence, verified_at, verified_by, created_at, last_used_at)
+         VALUES ($content, $kind, $importance, $pinned, $source, $evidence, $verifiedAt, $verifiedBy, $now, $now) RETURNING *`,
       )
       .get({
         content: input.content.trim(),
@@ -66,6 +127,9 @@ export class Memory {
         importance: Math.min(10, Math.max(1, Math.round(input.importance))),
         pinned: input.pinned ? 1 : 0,
         source: input.source ?? null,
+        evidence: input.evidence?.trim() || null,
+        verifiedAt: input.verifiedBy ? now : null,
+        verifiedBy: input.verifiedBy?.trim() || null,
         now,
       }) as Fact;
     for (const l of input.links ?? []) this.link(fact.id, l.entity, l.id);
@@ -80,8 +144,17 @@ export class Memory {
     return this.db.query("SELECT * FROM facts WHERE id = $id").get({ id }) as Fact | null;
   }
 
-  /** Replace a fact that is no longer true; the old one stays as history. */
-  revise(id: number, content: string, now = Date.now(), changes: { importance?: number; pinned?: boolean } = {}): Fact {
+  /**
+   * Replace a fact that is no longer true; the old one stays as history,
+   * archived with `reason` ("superseded" when none is given). The new one
+   * keeps the old one's source and evidence unless told otherwise.
+   */
+  revise(
+    id: number,
+    content: string,
+    now = Date.now(),
+    changes: { importance?: number; pinned?: boolean; evidence?: string; verifiedBy?: string; source?: string; reason?: string } = {},
+  ): Fact {
     const old = this.get(id);
     if (!old) throw new Error(`no fact with id ${id}`);
     if (old.superseded_by) throw new Error(`fact ${id} was already superseded by ${old.superseded_by}`);
@@ -92,15 +165,46 @@ export class Memory {
         kind: old.kind,
         importance: changes.importance ?? old.importance,
         pinned: changes.pinned ?? !!old.pinned,
-        source: old.source ?? undefined,
+        source: changes.source ?? old.source ?? undefined,
+        evidence: changes.evidence ?? old.evidence ?? undefined,
+        verifiedBy: changes.verifiedBy,
         links: links.map((l) => ({ entity: l.entity, id: l.entity_id })),
       },
       now,
     );
     this.db
-      .query("UPDATE facts SET superseded_by = $n, archived_at = $now, archive_reason = 'superseded' WHERE id = $id")
-      .run({ n: next.id, now, id });
+      .query("UPDATE facts SET superseded_by = $n, archived_at = $now, archive_reason = $reason WHERE id = $id")
+      .run({ n: next.id, now, id, reason: changes.reason?.trim() || "superseded" });
     return next;
+  }
+
+  /** A source confirmed the fact as it stands: the user, a row ("task #12"), a message. It is fresh again, and any flag is answered. */
+  verify(id: number, by: string, now = Date.now()): void {
+    const r = this.db
+      .query("UPDATE facts SET verified_at = $now, verified_by = $by, reviewed_at = $now, flag = NULL WHERE id = $id AND archived_at IS NULL")
+      .run({ now, by: by.trim(), id });
+    if (r.changes === 0) throw new Error(`no live fact with id ${id}`);
+  }
+
+  /** The dream looked at these facts tonight, whatever it found. */
+  reviewed(ids: number[], now = Date.now()): void {
+    const stmt = this.db.query("UPDATE facts SET reviewed_at = $now WHERE id = $id");
+    for (const id of ids) stmt.run({ now, id });
+  }
+
+  /** Ask the user to look at a fact (a pinned one the dream may not change): why, or null to clear. */
+  setFlag(id: number, why: string | null): void {
+    this.db.query("UPDATE facts SET flag = $why WHERE id = $id").run({ why: why?.trim() || null, id });
+  }
+
+  /** Live facts the dream flagged for the user, the most important first. */
+  flagged(): Fact[] {
+    return this.db.query("SELECT * FROM facts WHERE archived_at IS NULL AND flag IS NOT NULL ORDER BY importance DESC, id").all() as Fact[];
+  }
+
+  /** Every live fact, oldest first. */
+  live(): Fact[] {
+    return this.db.query("SELECT * FROM facts WHERE archived_at IS NULL ORDER BY id").all() as Fact[];
   }
 
   /** Take a fact out of recall. It is archived with the reason, not erased. */
@@ -110,15 +214,16 @@ export class Memory {
   }
 
   setPinned(id: number, pinned: boolean): void {
-    this.db.query("UPDATE facts SET pinned = $p WHERE id = $id").run({ p: pinned ? 1 : 0, id });
+    // Unpinned, it is the dream's to fix: the flag that asked the user is dropped.
+    this.db.query(`UPDATE facts SET pinned = $p${pinned ? "" : ", flag = NULL"} WHERE id = $id`).run({ p: pinned ? 1 : 0, id });
   }
 
-  private links(factId: number): Array<{ entity: LinkEntity; entity_id: number }> {
+  links(factId: number): Array<{ entity: LinkEntity; entity_id: number }> {
     return this.db.query("SELECT entity, entity_id FROM fact_links WHERE fact_id = $f").all({ f: factId }) as never;
   }
 
   /** Is anything this fact is about still alive? */
-  private alive(factId: number): boolean {
+  alive(factId: number): boolean {
     const row = this.db
       .query(
         `SELECT 1 FROM fact_links l WHERE l.fact_id = $f AND (
@@ -156,8 +261,8 @@ export class Memory {
     const scored = rows
       .map(({ rank, ...f }) => {
         const s = this.score(f, now);
-        // bm25 is negative-is-better; strength (capped for pinned) scales it.
-        return { fact: s, score: -rank * (0.5 + Math.min(s.strength, 3)) };
+        // bm25 is negative-is-better; strength (capped for pinned) scales it, and freshness nudges it.
+        return { fact: s, score: -rank * (0.5 + Math.min(s.strength, 3)) * freshness(f, now) };
       })
       .sort((a, b) => b.score - a.score)
       .slice(0, limit)

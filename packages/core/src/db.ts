@@ -580,6 +580,31 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX imsg_sends_at ON imsg_sends(at);
   `,
+  // Memory provenance and the nightly dream (docs/memory.md): where a fact
+  // came from in words, when a source last confirmed it and which, when the
+  // dream last looked at it, and why a pinned one needs the user's eyes.
+  // Each dream's run: its counts, every change and why, and its report.
+  `
+  ALTER TABLE facts ADD COLUMN evidence TEXT;
+  ALTER TABLE facts ADD COLUMN verified_at INTEGER;
+  ALTER TABLE facts ADD COLUMN verified_by TEXT;
+  ALTER TABLE facts ADD COLUMN reviewed_at INTEGER;
+  ALTER TABLE facts ADD COLUMN flag TEXT;
+  CREATE TABLE dreams (
+    id INTEGER PRIMARY KEY,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    episode_id INTEGER REFERENCES episodes(id),
+    model TEXT,
+    cost_usd REAL,
+    stats TEXT,
+    changes TEXT,
+    report TEXT,
+    notable INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+  );
+  CREATE INDEX dreams_started ON dreams(started_at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

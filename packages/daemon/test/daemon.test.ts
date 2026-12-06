@@ -1098,11 +1098,11 @@ describe("Hermes as the brain (P4)", () => {
       const said = await until("wakeup said", () => outbox().find((i) => i.text === "The umi PR is merged."));
       expect(said.kind).toBe("message");
 
-      // No rituals of midna's own while Hermes runs them.
-      const rituals = () => (daemon.store.db.query("SELECT COUNT(*) AS n FROM wakeups WHERE kind IN ('ritual','system') AND status = 'pending'").get() as { n: number }).n;
+      // No rituals of midna's own while Hermes runs them; only the dream, which keeps midna's memory whatever the brain.
+      const rituals = () => (daemon.store.db.query("SELECT reason FROM wakeups WHERE kind IN ('ritual','system') AND status = 'pending'").all() as Array<{ reason: string }>).map((r) => r.reason);
       daemon.store.db.query("UPDATE wakeups SET status = 'cancelled' WHERE kind IN ('ritual','system') AND status = 'pending'").run();
       daemon.assistant.ensureRituals();
-      expect(rituals()).toBe(0);
+      expect(rituals()).toEqual(["memory dream"]);
     } finally {
       daemon.store.updateSettings({ model: "claude:opus" });
       daemon.assistant.ensureRituals();

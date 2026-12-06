@@ -10,7 +10,34 @@ export { Focus } from "./focus.ts";
 export { Permissions, asAnswer, type PermissionRecord } from "./permissions.ts";
 export { Jobs, LOG_TAIL_BYTES, logTail, type Job, type JobStatus } from "./jobs.ts";
 export { Log, MAIN, replyRef, spendKind, type Conversation, type Message, type TurnTokens } from "./log.ts";
-export { Memory, FACT_KINDS, ARCHIVE_BELOW, strength, type Fact, type FactKind, type LinkEntity, type ScoredFact } from "./memory.ts";
+export {
+  DREAM_BATCH,
+  DREAM_CRON,
+  DREAM_MAX_ARCHIVES,
+  DREAM_MAX_USD,
+  DREAM_REASON,
+  Dreams,
+  applyDecisions,
+  archiveDuplicates,
+  duplicates,
+  measure,
+  namesSource,
+  notable,
+  overlap,
+  packet,
+  parseDecisions,
+  pickBatch,
+  provenanceLine,
+  readsLikeStatus,
+  renderReport,
+  words,
+  type DreamChange,
+  type DreamDecision,
+  type DreamPick,
+  type DreamRecord,
+  type DreamStats,
+} from "./dream.ts";
+export { Memory, FACT_KINDS, ARCHIVE_BELOW, FRESH_MS, ageOf, confidence, freshness, strength, type Confidence, type Fact, type FactKind, type LinkEntity, type ScoredFact } from "./memory.ts";
 export {
   Planning,
   HORIZONS,
