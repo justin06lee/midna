@@ -2,8 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
   DAY,
   Store,
+  FRICTION_MAX,
   ageOf,
   applyDecisions,
+  applyFriction,
+  conversationSince,
+  frictionHealth,
+  frictionPacket,
+  parseDream,
+  parseFriction,
   archiveDuplicates,
   confidence,
   duplicates,
@@ -300,5 +307,75 @@ describe("the dream: verdicts", () => {
     s.log.action(wake, "memory_forget", { id: 3 });
     s.log.action(chat, "recall", { query: "x" });
     expect(measure(s, Date.now()).corrections7d).toBe(2);
+  });
+});
+
+describe("the dream: friction", () => {
+  const conversation = (s: Store, lines: Array<["user" | "midna", string]>) => lines.map(([role, text]) => s.log.addMessage({ conversationId: "main", role, text, client: "imsg", seen: true }).id);
+
+  test("parsed leniently: bad entries dropped, unknown causes become other", () => {
+    expect(
+      parseFriction([
+        { messages: [3, "4"], what: "answered about Nova", cause: "misread_question", fix: { kind: "playbook", content: "When …", revise: 9 }, recurs: 2 },
+        { messages: [], what: "no messages", cause: "other", fix: { kind: "memory" } },
+        { messages: [5], what: "", fix: { kind: "memory" } },
+        { messages: [6], what: "odd cause", cause: "vibes", fix: { kind: "teleport" } },
+        { messages: [7], what: "fine", cause: "vibes", fix: { kind: "none" } },
+      ]),
+    ).toEqual([
+      { messages: [3, 4], what: "answered about Nova", cause: "misread_question", fix: { kind: "playbook", content: "When …", revise: 9 }, recurs: 2 },
+      { messages: [7], what: "fine", cause: "other", fix: { kind: "none" } },
+    ]);
+    expect(parseDream('{"facts":[{"id":1,"action":"keep","reason":""}],"friction":[{"x":1}]}')).toEqual({ facts: [{ id: 1, action: "keep", reason: "" }], friction: [{ x: 1 }] });
+    expect(parseDream('[{"id":1,"action":"keep","reason":""}]')).toEqual({ facts: [{ id: 1, action: "keep", reason: "" }], friction: [] });
+    expect(parseDream("no idea")).toBeNull();
+  });
+
+  test("memory and playbook fixes become facts confirmed by the user's message; a pinned target is flagged; prompt and feature are filed; a repeat counts", () => {
+    const s = fresh();
+    const [q, a, no] = conversation(s, [
+      ["user", "can caveira's traction get us Korean funding?"],
+      ["midna", "Nova fits, and you keep the IP."],
+      ["user", "no, caveira's traction. not Nova"],
+    ]);
+    const pinned = s.memory.remember({ content: "Sends mail from the personal inbox", kind: "preference", importance: 6, pinned: true });
+    const read = conversationSince(s, 0);
+    expect(read.map((m) => m.id)).toEqual([q!, a!, no!]);
+    const text = frictionPacket(s, read, NOW);
+    expect(text).toContain(`[#${no}]`);
+    expect(text).toContain("USER (via imsg): no, caveira's traction. not Nova");
+    const first = applyFriction(s, [{ messages: [q!, no!], what: "answered about Nova", cause: "misread_question", fix: { kind: "playbook", content: "When Justin asks about caveira funding, answer from caveira's traction" } }], read.map((m) => m.id), null, NOW);
+    const playbook = s.memory.live().find((f) => f.kind === "procedure")!;
+    expect(first[0]).toMatchObject({ ok: true, applied: `playbook #${playbook.id}` });
+    expect(playbook).toMatchObject({ importance: 8, verified_by: `the user (message #${no})`, reviewed_at: NOW });
+    const changes = applyFriction(
+      s,
+      [
+        { messages: [no!], what: "Nova again", cause: "misread_question", recurs: first[0]!.id, fix: { kind: "playbook", revise: playbook.id, content: "When Justin asks about caveira funding, answer only from caveira's traction" } },
+        { messages: [no!], what: "inbox", cause: "wrong_tool_or_account", fix: { kind: "memory", revise: pinned.id, content: "Sends caveira mail from the caveira inbox" } },
+        { messages: [no!], what: "restate the question", cause: "misread_question", fix: { kind: "prompt", content: "Restate the question first" } },
+        { messages: [424242], what: "not tonight", cause: "other", fix: { kind: "memory", content: "x" } },
+      ],
+      read.map((m) => m.id),
+      null,
+      NOW,
+    );
+    expect(changes.map((c) => c.applied)).toEqual([expect.stringMatching(new RegExp(`^revised #${playbook.id} → #\\d+$`)), `flagged pinned #${pinned.id} for the user`, "filed for midna's developer", "not about tonight's messages"]);
+    expect(s.memory.get(playbook.id)!.superseded_by).not.toBeNull();
+    expect(s.memory.get(pinned.id)).toMatchObject({ archived_at: null, content: "Sends mail from the personal inbox" });
+    expect(s.memory.get(pinned.id)!.flag).toContain('would revise to "Sends caveira mail from the caveira inbox"');
+    expect(s.friction.get(first[0]!.id!)!.recurred).toBe(1);
+    expect(s.friction.work().map((f) => f.fix)).toEqual(["Restate the question first"]);
+    // The measure: friction per 100 of the user's messages this week, and its repeats.
+    expect(frictionHealth(s, NOW)).toMatchObject({ repeats7d: 1, open: 1 });
+  });
+
+  test("capped at FRICTION_MAX a run", () => {
+    const s = fresh();
+    const [m] = conversation(s, [["user", "x"]]);
+    const many = Array.from({ length: FRICTION_MAX + 2 }, (_, i) => ({ messages: [m!], what: `thing ${i}`, cause: "other" as const, fix: { kind: "none" as const } }));
+    const changes = applyFriction(s, many, [m!], null, NOW);
+    expect(changes.filter((c) => c.ok)).toHaveLength(FRICTION_MAX);
+    expect(changes.at(-1)!.applied).toBe(`tonight's cap of ${FRICTION_MAX} reached`);
   });
 });

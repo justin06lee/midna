@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FACT_KINDS, HORIZONS, MAIN, ageOf, confidence, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type ScoredFact, type Store } from "@midna/core";
+import { DREAM_REASON, FACT_KINDS, HORIZONS, MAIN, ageOf, confidence, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type ScoredFact, type Store } from "@midna/core";
 import { ALARM_LABEL_MAX, MAX_ATTACHMENTS_PER_MESSAGE, PLACE_RADIUS_DEFAULT, PLACE_RADIUS_MAX, PLACE_RADIUS_MIN, metresBetween, onPhone, type Alarm, type Attachment, type LocationPoint, type Op, type Place } from "@midna/protocol";
 import { attach, liftLocalImages, workspaceCopy, type FileRef } from "./attachments.ts";
 import type { HandsHandle, HandsOutcome, HandsRequest } from "./hands.ts";
@@ -38,6 +38,9 @@ export interface ToolContext {
   /** Serve only these tools (the nightly dream's read-only set); every tool when left out. */
   only?: ReadonlySet<string>;
 }
+
+/** The wakeup the memory_dream tool sets: the dream, run as soon as the scheduler comes to it. */
+export const DREAM_ASKED = `${DREAM_REASON} (asked)`;
 
 /**
  * What the nightly dream's model may call: reading only. Its verdicts come
@@ -762,8 +765,21 @@ export function createToolServer(ctx: ToolContext): McpServer {
     () => {
       const d = store.dreams.latest();
       const flagged = store.memory.flagged().map((f) => ({ id: f.id, content: f.content, pinned: !!f.pinned, flag: f.flag }));
-      if (!d) return { report: "No dream has run yet.", flagged };
-      return { at: t(d.started_at), notable: !!d.notable, report: d.report, ...(d.error ? { error: d.error } : {}), flagged };
+      // Prompt and feature fixes the dream filed: midna's developer builds them; tell them when you report to the developer.
+      const work = store.friction.work().map((f) => ({ id: f.id, found: t(f.found_at), what: f.what, cause: f.cause, kind: f.fix_kind, fix: f.fix, came_back: f.recurred }));
+      if (!d) return { report: "No dream has run yet.", flagged, work };
+      return { at: t(d.started_at), notable: !!d.notable, report: d.report, ...(d.error ? { error: d.error } : {}), flagged, work };
+    },
+  );
+  tool(
+    "memory_dream",
+    "Run the dream now rather than at 02:00: memory checked against the records, and the conversation since the last run reviewed for friction (where the user had to repeat himself, corrected you, or you answered a different question), with memory and playbook fixes applied. Incremental and cost-capped: run it again whenever something went wrong in a conversation and you want the lesson kept now. It runs in the background, after this turn; memory_dream_report shows what it did.",
+    {},
+    () => {
+      const asked = store.schedule.pending(200).find((w) => w.kind === "system" && w.reason === DREAM_ASKED);
+      if (asked) return "a dream is already on its way; memory_dream_report shows it once it has run";
+      store.schedule.add({ dueAt: Date.now(), reason: DREAM_ASKED, kind: "system", createdBy: `${ctx.episodeKind}:${ctx.episodeId ?? "?"}`, tz: tz() });
+      return "the dream starts in a moment, after this turn; memory_dream_report shows what it did";
     },
   );
   tool("memory_forget", "Take a fact out of memory (it is archived with the reason, not erased).", { id, reason: z.string() }, (a) => {

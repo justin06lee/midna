@@ -14,6 +14,7 @@ import { Permissions } from "./permissions.ts";
 import { Log, MAIN } from "./log.ts";
 import { Memory } from "./memory.ts";
 import { Dreams } from "./dream.ts";
+import { Friction } from "./friction.ts";
 import { Planning } from "./planning.ts";
 import { Imsg } from "./imsg.ts";
 import { Push } from "./push.ts";
@@ -63,6 +64,7 @@ export class Store {
   readonly planning: Planning;
   readonly memory: Memory;
   readonly dreams: Dreams;
+  readonly friction: Friction;
   readonly log: Log;
   readonly schedule: Schedule;
   readonly outbox: Outbox;
@@ -82,6 +84,7 @@ export class Store {
     this.planning = new Planning(db);
     this.memory = new Memory(db);
     this.dreams = new Dreams(db);
+    this.friction = new Friction(db);
     this.attachments = new Attachments(db);
     this.log = new Log(db, this.attachments);
     this.schedule = new Schedule(db);

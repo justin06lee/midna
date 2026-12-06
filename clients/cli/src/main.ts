@@ -39,6 +39,7 @@ const HELP = `midna ${VERSION} — a proactive personal assistant
   midna event --source <name> --title <text> [--json -|<file>]
                                   tell midna something happened elsewhere; it hears it in the background
   midna status                    mode, model, what it's doing
+  midna dream [last]              check memory and review the conversation now (or show the last run)
   midna mode [autonomous|ask]     show or switch the permission mode
   midna model [ref]               show or set the brain: claude:opus, codex:gpt-5.6-sol, gemini, hermes, …
     --fallback codex[,…]|none     what to think with while the brain is out of usage
@@ -462,6 +463,16 @@ async function main(): Promise<void> {
       const s = await reach(() => client().status());
       if (json) return out(s);
       return console.log(`${s.name} ${s.version} on ${s.host.name}\n  mode      ${s.mode}\n  ${[...modelLines(s), ...accountLines(s).slice(0, 1)].join("\n  ")}\n  timezone  ${s.timezone}${pushLine(s) ? `\n  ${pushLine(s)}` : ""}${deliveryLine(s) ? `\n  ${deliveryLine(s)}` : ""}\n  ${s.busy ? "working" : "idle"} · ${s.pendingWakeups} scheduled wakeup(s)${spendLines(s.spend)}${wakeupLine(s.wakeups)}`);
+    }
+    case "dream": {
+      // `midna dream` runs it now; `midna dream last` shows the last one without running.
+      const last = rest[0] === "last";
+      if (!last) console.error("dreaming: checking memory against the records and reading the conversation since the last run (a minute or a few)…");
+      const r = await reach(() => (last ? client().lastDream() : client().dream()));
+      if (json) return out(r);
+      if (!r.dream) return console.log("no dream has run yet.");
+      const work = r.work.length ? `\n\nWaiting on midna's developer (${r.work.length}):\n${r.work.map((w) => `- #${w.id} [${w.kind}] ${w.what}${w.fix ? ` → ${w.fix}` : ""}${w.recurred ? ` (came back ${w.recurred}×)` : ""}`).join("\n")}` : "";
+      return console.log(`${r.dream.report ?? r.dream.error ?? "(no report)"}${work}`);
     }
     case "version":
     case "--version":

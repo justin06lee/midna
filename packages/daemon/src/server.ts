@@ -3,8 +3,8 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
 import { arch, hostname, platform } from "node:os";
-import { DREAM_REASON, HOUR, MAIN, DAY, fmt, type Device, type Store } from "@midna/core";
-import { DREAM_TOOLS, QUEUE_PREFIX, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
+import { HOUR, MAIN, DAY, fmt, type Device, type DreamRecord, type Store } from "@midna/core";
+import { QUEUE_PREFIX, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
 import {
   Account,
   AlarmReport,
@@ -180,11 +180,10 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     if (!safeEqual(bearer(c), deps.mcpToken)) return c.json({ error: "unauthorized" }, 401);
     const episodeId = Number(c.req.param("episode"));
     if (!store.log.episodeExists(episodeId)) return c.json({ error: "unknown episode" }, 404);
-    const episode = store.db
-      .query("SELECT e.kind, e.conversation_id, w.reason FROM episodes e LEFT JOIN wakeups w ON w.id = e.wakeup_id WHERE e.id = $id")
-      .get({ id: episodeId }) as { kind: "chat" | "wakeup"; conversation_id: string | null; reason: string | null };
-    // The nightly dream's model reads only: its verdicts come back as text, applied under the daemon's guards.
-    const only = episode.kind === "wakeup" && episode.reason === DREAM_REASON ? { only: DREAM_TOOLS } : {};
+    const episode = store.db.query("SELECT kind, conversation_id FROM episodes WHERE id = $id").get({ id: episodeId }) as { kind: "chat" | "wakeup"; conversation_id: string | null };
+    // The dream's model reads only: its answer comes back as text, applied under core's guards.
+    const limit = assistant.toolsFor(episodeId);
+    const only = limit ? { only: limit } : {};
     return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, ...only, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
   });
 
@@ -242,6 +241,20 @@ export function createApp(deps: ServerDeps): Hono<Env> {
   };
 
   app.get("/v1/status", (c) => c.json(status()));
+
+  // ── the dream (docs/memory.md): run it now, or read the last one ─────
+  const dreamOf = (d: DreamRecord | null) => ({
+    dream: d ? { id: d.id, startedAt: d.started_at, endedAt: d.ended_at, model: d.model, costUsd: d.cost_usd, notable: !!d.notable, report: d.report, error: d.error } : null,
+    work: store.friction.work().map((f) => ({ id: f.id, foundAt: f.found_at, what: f.what, cause: f.cause, kind: f.fix_kind, fix: f.fix, recurred: f.recurred })),
+  });
+  const ownDevice = (c: Context<Env>) => (["desktop", "mobile", "cli", "host"].includes(c.get("device").kind) ? null : c.json({ error: "the dream is run from your own devices or the host" }, 403));
+  app.get("/v1/dream", (c) => ownDevice(c) ?? c.json(dreamOf(store.dreams.latest())));
+  app.post("/v1/dream", async (c) => {
+    const refused = ownDevice(c);
+    if (refused) return refused;
+    console.log(`[midna] dream asked for by ${c.get("device").name}`);
+    return c.json(dreamOf(await assistant.dreamNow()));
+  });
 
   app.patch("/v1/settings", async (c) => {
     const patch = SettingsPatch.safeParse(await c.req.json().catch(() => null));

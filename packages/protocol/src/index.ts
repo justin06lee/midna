@@ -517,6 +517,16 @@ export class MidnaError extends Error {
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** A typed client for the midna API. Works anywhere `fetch` does. */
+/** How long a dream asked for may take: its model turn is stopped at 10 minutes. */
+const DREAM_TIMEOUT_MS = 12 * 60_000;
+
+/** A dream's outcome (GET/POST /v1/dream). */
+export interface DreamResult {
+  dream: { id: number; startedAt: number; endedAt: number | null; model: string | null; costUsd: number | null; notable: boolean; report: string | null; error: string | null } | null;
+  /** Prompt and feature fixes the dream filed for midna's developer. */
+  work: Array<{ id: number; foundAt: number; what: string; cause: string; kind: string; fix: string | null; recurred: number }>;
+}
+
 export class MidnaClient {
   /**
    * `opts.fetch` replaces the global fetch for every call: React Native's
@@ -594,6 +604,14 @@ export class MidnaClient {
   }
   status(signal?: AbortSignal, timeoutMs?: number): Promise<Status> {
     return this.call("GET", "/v1/status", undefined, signal, undefined, timeoutMs);
+  }
+  /** Run the dream now: memory checked against the records and the conversation since the last run reviewed for friction (docs/memory.md). Takes a minute or a few. */
+  dream(signal?: AbortSignal): Promise<DreamResult> {
+    return this.call("POST", "/v1/dream", undefined, signal, undefined, DREAM_TIMEOUT_MS);
+  }
+  /** The last dream's report, and the fixes it filed for midna's developer. */
+  lastDream(signal?: AbortSignal): Promise<DreamResult> {
+    return this.call("GET", "/v1/dream", undefined, signal);
   }
   updateSettings(patch: SettingsPatch): Promise<Status> {
     return this.call("PATCH", "/v1/settings", patch);
