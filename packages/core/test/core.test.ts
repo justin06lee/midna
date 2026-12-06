@@ -119,7 +119,7 @@ describe("planning", () => {
   test("the working context has the same sections every turn; pinned facts stay out of it, for the system prompt", () => {
     const s = fresh();
     const titles = contextSections(s).map((x) => x.title);
-    expect(titles).toEqual(["The user's objectives", "Calendar, next 48 hours", "Open tasks", "Open commitments", "Your own scheduled wakeups, next 24 hours", "Decisions due for review", "People overdue for contact", "Your playbook (rules learned from past conversations)", "What you know about the user (strongest memories)"]);
+    expect(titles).toEqual(["The user's objectives", "Calendar, next 48 hours", "Open tasks", "Today's list", "Open commitments", "Your own scheduled wakeups, next 24 hours", "Decisions due for review", "People overdue for contact", "Your playbook (rules learned from past conversations)", "What you know about the user (strongest memories)"]);
     expect(pinnedFacts(s)).toBe("");
     const low = s.memory.remember({ content: "Likes oat milk", kind: "preference", importance: 3, pinned: true });
     const high = s.memory.remember({ content: "Allergic to penicillin", kind: "identity", importance: 9, pinned: true });

@@ -9,6 +9,7 @@ import { z } from "zod";
 
 export * from "./hands.ts";
 export * from "./location.ts";
+export * from "./tasks.ts";
 export * from "./permissions.ts";
 export * from "./alarms.ts";
 export * from "./focus.ts";
@@ -18,6 +19,7 @@ import { LEDGER_TIMEOUT_MS, type Ledger } from "./ledger.ts";
 import type { FocusLiftAsk, FocusReport, FocusRules, FocusRulesPatch, FocusState } from "./focus.ts";
 import type { Alarm, AlarmReport, AlarmSet, AlarmsState } from "./alarms.ts";
 import type { AskedPermission, PermissionAsk } from "./permissions.ts";
+import type { DayList, DayOrder, DayTask, DayTaskAdd, DayTaskPatch } from "./tasks.ts";
 import type { LocationHistory, LocationReceipt, LocationReport, LocationState, LocationToken, Place, PlacePatch, PlaceSave, SuggestionMutes, SuggestionsState } from "./location.ts";
 import type { AnswerApproval, Approval, DeviceCommandRecord, HandsDevice, HandsHello, HandsResult, HandsStateUpdate, HandsWelcome } from "./hands.ts";
 
@@ -139,7 +141,9 @@ export type StreamEvent =
   | { type: "status"; conversationId: string | null; state: "thinking" | "idle" }
   | { type: "activity"; conversationId: string | null; tool: string }
   /** Device hands: something waits for the user's yes (state "pending"), or was answered, expired or dropped. 0.9+. */
-  | { type: "approval"; approval: Approval };
+  | { type: "approval"; approval: Approval }
+  /** A day's task list changed: ticked, added, renamed, reordered. After 0.13.19. */
+  | { type: "tasks"; date: string };
 
 /** What a client knows of a line it replies to but can't name (sent before it kept ids): who, when, its text and files. */
 export const ReplyFallback = z.object({
@@ -847,6 +851,23 @@ export class MidnaClient {
   }
   editPlace(id: number, patch: PlacePatch): Promise<Place> {
     return this.call("PATCH", `/v1/places/${id}`, patch);
+  }
+  /** A day's task list (today's, in midna's timezone, without a date). After 0.13.19. */
+  dayList(date?: string, signal?: AbortSignal): Promise<DayList> {
+    return this.call("GET", `/v1/tasks/day${date ? `?date=${date}` : ""}`, undefined, signal);
+  }
+  addDayTask(task: DayTaskAdd): Promise<DayTask> {
+    return this.call("POST", "/v1/tasks/day", task);
+  }
+  editTask(id: number, patch: DayTaskPatch): Promise<DayTask> {
+    return this.call("PATCH", `/v1/tasks/${id}`, patch);
+  }
+  /** Take it off its list (it's kept, as dropped). */
+  dropTask(id: number): Promise<{ ok: true }> {
+    return this.call("DELETE", `/v1/tasks/${id}`);
+  }
+  orderDay(date: string, ids: DayOrder["ids"]): Promise<DayList> {
+    return this.call("PUT", `/v1/tasks/day/${date}/order`, { ids });
   }
   /** The phone stops watching it and the map drops it. The fixes taken there keep its name. */
   deletePlace(id: number): Promise<{ ok: true }> {

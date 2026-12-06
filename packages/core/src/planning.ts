@@ -1,3 +1,4 @@
+import type { DayList, DayTask } from "@midna/protocol";
 import type { Database } from "bun:sqlite";
 
 /**
@@ -37,6 +38,9 @@ export interface Task {
   created_at: number;
   updated_at: number;
   done_at: number | null;
+  /** The day's list it is on ("2026-12-07"), and its place there. */
+  day: string | null;
+  position: number | null;
 }
 
 export interface Commitment {
@@ -191,6 +195,42 @@ export class Planning {
     return this.db
       .query(`SELECT * FROM tasks WHERE ${where.join(" AND ")} ORDER BY due_at IS NULL, due_at, priority, id`)
       .all(params as never) as Task[];
+  }
+
+  task(id: number): Task | null {
+    return this.db.query("SELECT * FROM tasks WHERE id = $id").get({ id }) as Task | null;
+  }
+
+  // ── the day's task list (docs/tasks.md) ──────────────────────────────
+  /** A day's list, in order: its tasks that aren't dropped. */
+  dayTasks(day: string): Task[] {
+    return this.db.query("SELECT * FROM tasks WHERE day = $day AND status != 'dropped' ORDER BY position IS NULL, position, id").all({ day }) as Task[];
+  }
+
+  /** A day's list as the apps see it. */
+  dayList(day: string): DayList {
+    const tasks = this.dayTasks(day).map((t, i): DayTask => ({ id: t.id, title: t.title, notes: t.notes, done: t.status === "done", position: t.position ?? i, owner: t.owner, done_at: t.done_at }));
+    return { date: day, tasks, done: tasks.filter((t) => t.done).length, total: tasks.length };
+  }
+
+  /** Put a task on a day's list, at its end (or keep its place if it's already there). */
+  putOnDay(id: number, day: string, now = Date.now()): Task {
+    const t = this.db.query("SELECT * FROM tasks WHERE id = $id").get({ id }) as Task | null;
+    if (!t) throw new Error(`no task with id ${id}`);
+    if (t.day === day && t.position !== null && t.status !== "dropped") return t;
+    const next = (this.db.query("SELECT COALESCE(MAX(position), -1) + 1 AS n FROM tasks WHERE day = $day AND status != 'dropped'").get({ day }) as { n: number }).n;
+    return upsert<Task>(this.db, "tasks", id, { day, position: next, ...(t.status === "dropped" ? { status: "todo", done_at: null } : {}) }, now);
+  }
+
+  /** The day's list in this order; tasks left out keep their order after the ones named. */
+  orderDay(day: string, ids: number[], now = Date.now()): Task[] {
+    const tasks = this.dayTasks(day);
+    const known = new Set(tasks.map((t) => t.id));
+    const first = ids.filter((id) => known.has(id));
+    const order = [...new Set(first), ...tasks.map((t) => t.id).filter((id) => !first.includes(id))];
+    const set = this.db.query("UPDATE tasks SET position = $p, updated_at = $now WHERE id = $id");
+    this.db.transaction(() => order.forEach((id, p) => set.run({ id, p, now })))();
+    return this.dayTasks(day);
   }
 
   // ── commitments ──────────────────────────────────────────────────────

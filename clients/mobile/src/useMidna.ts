@@ -52,6 +52,8 @@ export function useMidna(connection: PhoneConnection) {
   const [lines, setLines] = useState<Line[]>([]);
   const [link, setLink] = useState<Link>("connecting");
   const [thinking, setThinking] = useState<{ tool: string | null } | null>(null);
+  /** Counts the task-list changes heard on the stream, so a list on screen knows to fetch itself again. */
+  const [tasksChanged, setTasksChanged] = useState(0);
   const [olderExhausted, setOlderExhausted] = useState(false);
   /** Device hands approvals by id: pending ones, and how the ones seen here ended. */
   const [approvals, setApprovals] = useState<Map<string, Approval>>(new Map());
@@ -180,6 +182,8 @@ export function useMidna(connection: PhoneConnection) {
       }
       else if (e.type === "activity") setThinking({ tool: e.tool });
       else if (e.type === "approval") noteApproval(e.approval);
+      // A day's task list changed somewhere: whatever shows it fetches it again.
+      else if (e.type === "tasks") setTasksChanged((n) => n + 1);
     }
 
     void (async () => {
@@ -328,7 +332,7 @@ export function useMidna(connection: PhoneConnection) {
     [attachmentSource, auth],
   );
 
-  return { client, status, setStatus, push, lines, link, thinking, send, retry, loadOlder, olderExhausted, approvals, answerApproval, upload, discardUpload, attachmentSource, fetchAttachment, reconnect: () => kick.current() };
+  return { client, tasksChanged, status, setStatus, push, lines, link, thinking, send, retry, loadOlder, olderExhausted, approvals, answerApproval, upload, discardUpload, attachmentSource, fetchAttachment, reconnect: () => kick.current() };
 }
 
 export type Midna = ReturnType<typeof useMidna>;

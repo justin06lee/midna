@@ -38,3 +38,12 @@ test("words that only look like marks stay", () => {
   expect(plainText("2 * 3 * 4, snake_case_name, a_b, 5*6")).toBe("2 * 3 * 4, snake_case_name, a_b, 5*6");
   expect(plainText("Plain text, nothing to do.")).toBe("Plain text, nothing to do.");
 });
+
+test("a task list component reads as ☐/☑ lines; code after it stays code", async () => {
+  const { tasklistBlock, componentOf } = await import("../src/tasks.ts");
+  const block = tasklistBlock({ date: "2026-12-07", tasks: [{ id: 1, title: "Read", done: false, notes: null, position: 0, owner: "user", done_at: null }, { id: 2, title: "Gym", done: true, notes: null, position: 1, owner: "user", done_at: 1 }] });
+  expect(block).toBe("```midna:tasklist 2026-12-07\n- [ ] Read\n- [x] Gym\n```");
+  expect(plainText(`Today:\n${block}\nThen:\n\`\`\`\n- [ ] not a list\n\`\`\``)).toBe("Today:\n☐ Read\n☑ Gym\nThen:\n- [ ] not a list");
+  expect(componentOf("midna:tasklist 2026-12-07")).toEqual({ kind: "tasklist", arg: "2026-12-07" });
+  expect(componentOf("ts")).toBeNull();
+});

@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
 import { arch, hostname, platform } from "node:os";
-import { HOUR, MAIN, DAY, fmt, type Device, type DreamRecord, type Store } from "@midna/core";
+import { HOUR, MAIN, DAY, dayOf, fmt, fromLocal, type Device, type DreamRecord, type Store } from "@midna/core";
 import { QUEUE_PREFIX, type NearbySearch, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
 import {
   Account,
@@ -18,6 +18,10 @@ import {
   HandsStateUpdate,
   LocationReport,
   SuggestionMutes,
+  DayDate,
+  DayOrder,
+  DayTaskAdd,
+  DayTaskPatch,
   type LocationHistory,
   MAX_ATTACHMENT_BYTES,
   MAX_EVENT_DATA_BYTES,
@@ -647,6 +651,67 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     const limit = Math.min(5000, Math.max(1, Number(c.req.query("limit")) || 2000));
     return c.json({ from, to, total: store.location.count(from, to), points: store.location.history(from, to, limit) } satisfies LocationHistory);
   });
+
+  // ── the day's task list (docs/tasks.md): ticked from chat, the Today tab or by midna ──
+  const today = () => dayOf(Date.now(), store.settings().timezone);
+  const tasksChanged = (date: string | null) => date && store.bus.emit({ type: "tasks", date });
+  app.get("/v1/tasks/day", (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const date = DayDate.safeParse(c.req.query("date") ?? today());
+    if (!date.success) return c.json({ error: "date: YYYY-MM-DD" }, 400);
+    return c.json(store.planning.dayList(date.data));
+  });
+  app.post("/v1/tasks/day", async (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const a = DayTaskAdd.safeParse(await c.req.json().catch(() => null));
+    if (!a.success) return c.json({ error: a.error.issues[0]?.message ?? "a title is needed" }, 400);
+    const day = a.data.date ?? today();
+    const made = store.planning.saveTask({ title: a.data.title, notes: a.data.notes, owner: "user", due_at: endOfDay(day) });
+    store.planning.putOnDay(made.id, day);
+    tasksChanged(day);
+    return c.json(store.planning.dayList(day).tasks.find((t) => t.id === made.id)!, 201);
+  });
+  app.patch("/v1/tasks/:id", async (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const id = Number(c.req.param("id"));
+    const was = store.planning.task(id);
+    if (!was) return c.json({ error: "no such task" }, 404);
+    const p = DayTaskPatch.safeParse(await c.req.json().catch(() => null));
+    if (!p.success) return c.json({ error: p.error.issues[0]?.message ?? "nothing to change" }, 400);
+    const status = p.data.done === undefined ? undefined : p.data.done ? "done" : "todo";
+    const t = store.planning.saveTask({ title: p.data.title, notes: p.data.notes, status }, id);
+    if (status) console.log(`[midna] tasks: ${c.get("device").name} ${status === "done" ? "ticked" : "unticked"} #${id}`);
+    tasksChanged(t.day);
+    return c.json(t.day ? store.planning.dayList(t.day).tasks.find((x) => x.id === id) ?? null : { id, title: t.title, notes: t.notes, done: t.status === "done", position: 0, owner: t.owner, done_at: t.done_at });
+  });
+  app.delete("/v1/tasks/:id", (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const id = Number(c.req.param("id"));
+    const was = store.planning.task(id);
+    if (!was) return c.json({ error: "no such task" }, 404);
+    store.planning.saveTask({ status: "dropped" }, id);
+    tasksChanged(was.day);
+    return c.json({ ok: true as const });
+  });
+  app.put("/v1/tasks/day/:date/order", async (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const date = DayDate.safeParse(c.req.param("date"));
+    const o = DayOrder.safeParse(await c.req.json().catch(() => null));
+    if (!date.success || !o.success) return c.json({ error: "a day (YYYY-MM-DD) and ids in order" }, 400);
+    store.planning.orderDay(date.data, o.data.ids);
+    tasksChanged(date.data);
+    return c.json(store.planning.dayList(date.data));
+  });
+  /** The last minute of a day, in midna's timezone: when a task on that day's list is due. */
+  const endOfDay = (day: string) => {
+    const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+    return fromLocal(y, m, d, 23, 59, store.settings().timezone);
+  };
 
   // ── suggestions midna makes from where the user is: each kind can be muted ──
   app.get("/v1/suggestions", (c) => locationViewer(c) ?? c.json(store.suggestions.view()));

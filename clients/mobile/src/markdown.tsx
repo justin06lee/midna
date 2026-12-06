@@ -2,7 +2,18 @@ import { memo, useMemo, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { columnWidths, fitColumns, parse, type Block } from "./blocks";
+import { componentOf } from "@midna/protocol";
+import { LooseCheck, TaskListBlock } from "./tasks";
 import { bold, mono, radius, useTheme, type Theme, type as face } from "./theme";
+
+/**
+ * Components a message can carry: a fenced block "midna:<kind> <arg>" is
+ * drawn by the one registered for its kind, and read as code where none is.
+ * Add a kind here (and to the desktop's) to give midna a new one.
+ */
+const COMPONENTS: Record<string, (p: { arg: string; text: string }) => ReactNode> = {
+  tasklist: ({ arg, text }) => (/^\d{4}-\d{2}-\d{2}$/.test(arg) ? <TaskListBlock date={arg} text={text} /> : null),
+};
 
 /**
  * Markdown for midna's messages, small and in-house: paragraphs, headings,
@@ -81,7 +92,7 @@ function Code({ text, lang }: { text: string; lang: string }) {
   return (
     <View style={[s.codeBox, { backgroundColor: t.paperDim }]}>
       <View style={s.codeBar}>
-        <Text style={[s.codeLang, { color: t.inkFaint }]}>{lang}</Text>
+        <Text style={[s.codeLang, { color: t.inkFaint }]}>{lang.split(/\s/)[0]}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Copy code" hitSlop={10} onPress={() => void copy()}>
           <Text style={[s.codeCopy, { color: t.inkSoft }]}>{copied ? "Copied" : "Copy"}</Text>
         </Pressable>
@@ -147,8 +158,11 @@ export const Markdown = memo(function Markdown({ text, size = 16, lineHeight = 2
                 {inline(b.text, t)}
               </Text>
             );
-          case "code":
-            return <Code key={i} text={b.text} lang={b.lang} />;
+          case "code": {
+            const c = componentOf(b.lang);
+            const drawn = c ? COMPONENTS[c.kind]?.({ arg: c.arg, text: b.text }) : null;
+            return drawn ? <View key={i}>{drawn}</View> : <Code key={i} text={b.text} lang={b.lang} />;
+          }
           case "table":
             return <Table key={i} b={b} size={size} />;
           case "quote":
@@ -170,6 +184,12 @@ export const Markdown = memo(function Markdown({ text, size = 16, lineHeight = 2
                   const depth = x.indent - floor;
                   counts.length = depth + 1;
                   counts[depth] = x.ordered ? (counts[depth] ? counts[depth]! + 1 : x.n || 1) : 0;
+                  if (x.checked !== undefined)
+                    return (
+                      <View key={j} style={{ paddingLeft: Math.min(depth, 4) * 18 }}>
+                        <LooseCheck checked={x.checked}>{inline(x.text, t)}</LooseCheck>
+                      </View>
+                    );
                   return (
                     <View key={j} style={[s.item, { paddingLeft: Math.min(depth, 4) * 18 }]}>
                       <Text style={[base, s.marker, { color: t.inkSoft }]}>{x.ordered ? `${counts[depth]}.` : depth % 2 ? "◦" : "•"}</Text>

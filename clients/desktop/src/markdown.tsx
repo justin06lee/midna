@@ -1,6 +1,13 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { copy, openUrl } from "./host";
 import { WebImage } from "./media";
+import { componentOf } from "@midna/protocol";
+import { LooseCheck, TaskListBlock } from "./tasks";
+
+/** Components a message can carry ("midna:<kind> <arg>" fences), as the phone's markdown has them; read as code where none is registered. */
+const COMPONENTS: Record<string, (p: { arg: string; text: string }) => ReactNode> = {
+  tasklist: ({ arg, text }) => (/^\d{4}-\d{2}-\d{2}$/.test(arg) ? <TaskListBlock date={arg} text={text} /> : null),
+};
 
 /**
  * The little Markdown models write — paragraphs, lists, bold, italics, code,
@@ -54,9 +61,11 @@ export function Markdown({ text }: { text: string }) {
     const line = lines[i]!;
     if (line.startsWith("```")) {
       const body: string[] = [];
+      const c = componentOf(line.slice(3));
       for (i++; i < lines.length && !lines[i]!.startsWith("```"); i++) body.push(lines[i]!);
       i++;
-      blocks.push(<Code key={key++} text={body.join("\n")} />);
+      const drawn = c ? COMPONENTS[c.kind]?.({ arg: c.arg, text: body.join("\n") }) : null;
+      blocks.push(drawn ? <Fragment key={key++}>{drawn}</Fragment> : <Code key={key++} text={body.join("\n")} />);
       continue;
     }
     if (/^\s*[-*•]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
@@ -65,6 +74,19 @@ export function Markdown({ text }: { text: string }) {
       while (i < lines.length && (ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*•]\s+/).test(lines[i]!)) {
         items.push(lines[i]!.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, ""));
         i++;
+      }
+      // A checklist ("- [ ] …") is drawn with boxes to tick.
+      if (!ordered && items.every((it) => /^\[[ xX]\]\s+/.test(it))) {
+        blocks.push(
+          <div key={key++} className="md-checklist">
+            {items.map((it, j) => (
+              <LooseCheck key={j} checked={it[1] !== " "}>
+                {inline(it.replace(/^\[[ xX]\]\s+/, ""))}
+              </LooseCheck>
+            ))}
+          </div>,
+        );
+        continue;
       }
       const List = ordered ? "ol" : "ul";
       blocks.push(

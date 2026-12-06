@@ -9,6 +9,7 @@ import { ModelMenu } from "../ModelMenu";
 import { Banner, Button, Icon, Loading, Mark } from "../ui";
 import { useMidna } from "../useMidna";
 import { Chat } from "./Chat";
+import { MidnaContext } from "../tasks";
 import { Money } from "./Money";
 import { Computer } from "./Computer";
 import { Objectives } from "./Objectives";
@@ -227,6 +228,7 @@ export function Main({ connection, onDisconnect, onUnpaired }: { connection: Con
         <div className="min-h-0 flex-1 overflow-y-auto">
           {/* Hidden, never unmounted: a half-written message and its uploads wait here. */}
           <div className={view === "chat" ? "h-full" : "hidden"}>
+            <MidnaContext.Provider value={{ client: m.client, tasksChanged: m.tasksChanged }}>
             <Chat
               lines={m.lines}
               thinking={m.thinking}
@@ -245,6 +247,7 @@ export function Main({ connection, onDisconnect, onUnpaired }: { connection: Con
               draftKey={draftKey(connection)}
               controls={<ModelMenu client={m.client} status={m.status} onStatus={(s) => m.setStatus(s)} />}
             />
+            </MidnaContext.Provider>
           </div>
           {(view === "today" || view === "goals") && !overview && <Loading error={overviewError} onRetry={() => setOverviewTry((n) => n + 1)} />}
           {view === "today" && overview && <Today overview={overview} />}

@@ -17,6 +17,7 @@ import { Money } from "./Money";
 import { Settings } from "./Settings";
 import { Today } from "./Today";
 import { preview } from "../preview";
+import { MidnaContext } from "../tasks";
 import { Vault } from "./Vault";
 
 type Tab = "chat" | "today" | "map" | "money" | "vault";
@@ -105,7 +106,9 @@ export function Main({ connection, onPairAgain, onUnpaired }: { connection: Phon
           getSceneStyle={({ route }) => ({ backgroundColor: route.key === "chat" ? t.paper : t.ground })}
           renderScene={({ route }) =>
             route.key === "chat" ? (
-              <Chat midna={midna} connection={connection} head={head} foot={foot} models={models} onOpenApprovals={() => setSheet("approvals")} />
+              <MidnaContext.Provider value={{ client: midna.client, tasksChanged: midna.tasksChanged }}>
+                <Chat midna={midna} connection={connection} head={head} foot={foot} models={models} onOpenApprovals={() => setSheet("approvals")} />
+              </MidnaContext.Provider>
             ) : route.key === "today" ? (
               <Today midna={midna} head={head} foot={foot} />
             ) : route.key === "map" ? (

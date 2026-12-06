@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DREAM_REASON, FACT_KINDS, HORIZONS, MAIN, ageOf, confidence, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type ScoredFact, type Store } from "@midna/core";
-import { ALARM_LABEL_MAX, CATEGORY_RADIUS, MAX_ATTACHMENTS_PER_MESSAGE, PLACE_CATEGORIES, PLACE_FENCE_MIN, PLACE_RADIUS_MAX, PLACE_RADIUS_MIN, SUGGESTION_KINDS, SUGGESTION_LIMITS, metresBetween, onPhone, type Alarm, type Attachment, type LocationPoint, type Op, type Place } from "@midna/protocol";
+import { DREAM_REASON, dayOf, fromLocal, FACT_KINDS, HORIZONS, MAIN, ageOf, confidence, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type ScoredFact, type Store } from "@midna/core";
+import { ALARM_LABEL_MAX, CATEGORY_RADIUS, MAX_ATTACHMENTS_PER_MESSAGE, PLACE_CATEGORIES, PLACE_FENCE_MIN, PLACE_RADIUS_MAX, PLACE_RADIUS_MIN, SUGGESTION_KINDS, SUGGESTION_LIMITS, metresBetween, onPhone, tasklistBlock, type Alarm, type Attachment, type LocationPoint, type Op, type Place } from "@midna/protocol";
 import { KAKAO_CATEGORIES, inKorea, type KakaoCategory, type NearbySearch } from "./nearby.ts";
 import { attach, liftLocalImages, workspaceCopy, type FileRef } from "./attachments.ts";
 import type { HandsHandle, HandsOutcome, HandsRequest } from "./hands.ts";
@@ -201,7 +201,31 @@ export function createToolServer(ctx: ToolContext): McpServer {
     (a) => {
       if (a.id === undefined && !a.title) throw new Error("a new task needs a title");
       const r = p.saveTask({ title: a.title, goal_id: a.goal_id, notes: a.notes, status: a.status, owner: a.owner, priority: a.priority, due_at: at(a.due), estimate_min: a.estimate_min }, a.id);
+      // The apps showing its day's list tick along.
+      if (r.day) store.bus.emit({ type: "tasks", date: r.day });
       return { ...r, due_at: t(r.due_at) };
+    },
+  );
+
+  tool(
+    "day_list",
+    `The user's task list for a day (today by default): tasks in your database, in their order, which they tick in the app and in chat; you see the ticks in "Today's list". Use it whenever you give them a day's to-dos — never write a checklist in markdown yourself. add: new tasks by title, put at the end; include: existing task ids to put on the list; order: task ids in the new order. Returns the list and \`block\`: put block verbatim in your reply (or in message_user's text) and the app shows the live list there, ticks and all; iMessage gets ☐/☑ lines. Tick or rename one with task_save (status done/todo); drop one with task_save status dropped.`,
+    {
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD; default today"),
+      add: z.array(z.string().min(1).max(300)).max(50).optional(),
+      include: z.array(id).max(50).optional(),
+      order: z.array(id).max(200).optional(),
+    },
+    (a) => {
+      const day = a.date ?? dayOf(Date.now(), tz());
+      const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+      const due = fromLocal(y, m, d, 23, 59, tz());
+      for (const title of a.add ?? []) p.putOnDay(p.saveTask({ title, owner: "user", due_at: due }).id, day);
+      for (const tid of a.include ?? []) p.putOnDay(tid, day);
+      if (a.order?.length) p.orderDay(day, a.order);
+      if (a.add?.length || a.include?.length || a.order?.length) store.bus.emit({ type: "tasks", date: day });
+      const list = p.dayList(day);
+      return { date: day, done: list.done, total: list.total, tasks: list.tasks.map((x) => ({ id: x.id, title: x.title, done: x.done })), block: tasklistBlock(list) };
     },
   );
 

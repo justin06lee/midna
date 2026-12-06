@@ -2,7 +2,7 @@ import { metresBetween, type LocationState, type Place } from "@midna/protocol";
 import { confidence, type Fact } from "./memory.ts";
 import type { Goal } from "./planning.ts";
 import type { Store } from "./store.ts";
-import { DAY, HOUR, MINUTE, fmt } from "./time.ts";
+import { DAY, HOUR, MINUTE, dayOf, fmt } from "./time.ts";
 
 /**
  * The working context: what midna holds in mind at the start of every
@@ -139,6 +139,8 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
 
   const goals = p.goals();
   const tasks = p.tasks();
+  const today = dayOf(now, tz);
+  const list = p.dayTasks(today);
   const commitments = p.commitments();
   const soonEvents = p.events(now - 2 * HOUR, now + 2 * DAY);
   const wakeups = store.schedule.pending().filter((w) => w.due_at < now + DAY && w.kind !== "system");
@@ -169,6 +171,12 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
         tasks.map((t) => `- #${t.id} ${t.owner === "midna" ? "[yours] " : ""}${t.status !== "todo" ? `(${t.status}) ` : ""}P${t.priority} ${t.title}${t.goal_id ? ` → goal #${t.goal_id}` : " → NO GOAL"}${due(t.due_at)}`),
         2500,
       ),
+    },
+    {
+      title: "Today's list",
+      body: list.length
+        ? capped([`${today}: ${list.filter((t) => t.status === "done").length}/${list.length} done (the user ticks them in the app)`, ...list.map((t) => `- [${t.status === "done" ? "x" : " "}] #${t.id} ${t.title}`)], 1500)
+        : "",
     },
     {
       title: "Open commitments",

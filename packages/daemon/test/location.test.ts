@@ -275,3 +275,29 @@ describe("the map", () => {
     await tool("place_delete", { id: saved.id });
   });
 });
+
+describe("the day's task list", () => {
+  test("midna sends a list as a block; the app ticks, adds, reorders and drops; every change is an event; midna sees the ticks", async () => {
+    const events: Array<{ type: string; date?: string }> = [];
+    const off = daemon.store.bus.on((e) => void events.push(e as never));
+    const sent = (await tool("day_list", { date: "2026-12-07", add: ["Read 30 pages", "Gym"] })).json;
+    expect(sent).toMatchObject({ date: "2026-12-07", done: 0, total: 2 });
+    expect(sent.block).toBe("```midna:tasklist 2026-12-07\n- [ ] Read 30 pages\n- [ ] Gym\n```");
+    const [read, gym] = sent.tasks as Array<{ id: number }>;
+    expect(await phone.editTask(read!.id, { done: true })).toMatchObject({ id: read!.id, done: true });
+    const added = await phone.addDayTask({ title: "Call 엄마", date: "2026-12-07" });
+    expect((await phone.orderDay("2026-12-07", [added.id, gym!.id])).tasks.map((t) => t.title)).toEqual(["Call 엄마", "Gym", "Read 30 pages"]);
+    await phone.dropTask(gym!.id);
+    expect(await phone.dayList("2026-12-07")).toMatchObject({ done: 1, total: 2 });
+    expect(events.filter((e) => e.type === "tasks").length).toBeGreaterThanOrEqual(5);
+    expect(events.every((e) => e.type !== "tasks" || e.date === "2026-12-07")).toBe(true);
+    // midna ticking it is a change the apps hear of too.
+    events.length = 0;
+    await tool("task_save", { id: added.id, status: "done" });
+    expect(events).toContainEqual({ type: "tasks", date: "2026-12-07" });
+    expect((await tool("day_list", { date: "2026-12-07" })).json).toMatchObject({ done: 2, total: 2 });
+    await expect(phone.editTask(999_999, { done: true })).rejects.toMatchObject({ status: 404 });
+    await expect(phone.dayList("tomorrow")).rejects.toMatchObject({ status: 400 });
+    off();
+  });
+});

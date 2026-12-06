@@ -78,3 +78,14 @@ describe("a table in the width it has", () => {
     expect(fitColumns([44, 44, 44, 44, 44, 44, 44, 44], 340)).toEqual([44, 44, 44, 44, 44, 44, 44, 44]);
   });
 });
+
+test("checklist items and component fences", () => {
+  const blocks = parse("- [ ] Read\n- [x] Gym\n- plain\n\n```midna:tasklist 2026-12-07\n- [ ] Read\n```\n\n```ts title=x\nconst a = 1;\n```");
+  expect(blocks[0]).toEqual({ t: "list", items: [
+    { ordered: false, n: 0, text: "Read", indent: 0, checked: false },
+    { ordered: false, n: 0, text: "Gym", indent: 0, checked: true },
+    { ordered: false, n: 0, text: "plain", indent: 0 },
+  ] });
+  expect(blocks[1]).toEqual({ t: "code", lang: "midna:tasklist 2026-12-07", text: "- [ ] Read" });
+  expect(blocks[2]).toEqual({ t: "code", lang: "ts title=x", text: "const a = 1;" });
+});
