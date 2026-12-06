@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DREAM_REASON, type DreamStats } from "@midna/core";
-import { DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
+import { BrainError, DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
 import { startDaemon, type RunningDaemon } from "../src/index.ts";
 
 /**
@@ -140,6 +140,21 @@ describe("the memory dream", () => {
     expect(brief).toContain("flagged pinned");
     expect(recalled[0]).toMatchObject({ content: "Brother is called Daniel", confidence: "high", age: "4 weeks ago" });
     expect(String(recalled[0]!.verified)).toStartWith("today, by dream: the user said on Dec 2");
+  });
+
+  test("a turn that runs past its tool calls is stopped, and nothing it would say is applied", async () => {
+    const s = daemon.store;
+    const f = s.memory.remember({ content: "Has a dentist appointment on Friday", kind: "context", importance: 4 }, Date.now() - 9 * DAY);
+    answer = async (run) => {
+      for (let i = 0; i < 16; i++) run.onActivity?.("mcp__midna__recall");
+      await new Promise((_, reject) => run.signal!.addEventListener("abort", () => reject(new BrainError("claude turn interrupted")), { once: true }));
+      return `[{"id": ${f.id}, "action": "archive", "reason": "too late"}]`;
+    };
+    const last = s.dreams.latest()!.id;
+    dreamNow();
+    const dream = await until("the dream", () => (s.dreams.latest()!.id !== last ? s.dreams.latest() : null));
+    expect(s.memory.get(f.id)!.archived_at).toBeNull();
+    expect(dream.report).toContain("ran past its 15 tool calls or 10 minutes and was stopped");
   });
 
   test("a model answer that isn't verdicts changes nothing, and says so", async () => {

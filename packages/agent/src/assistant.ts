@@ -108,6 +108,9 @@ export interface BrainChoice {
 export const DREAM_MODEL = "claude:sonnet";
 /** The morning brief hears of a notable dream this long after it ran. */
 const DREAM_NEWS_MS = 20 * HOUR;
+/** The dream's model turn is stopped past this many tool calls, or this long: bounded, whatever it does. */
+const DREAM_MAX_TOOLS = 15;
+const DREAM_MAX_MS = 10 * 60_000;
 
 /** A model session in flight, and what it is doing, so the user's next message can reach it or interrupt it. */
 interface Turn {
@@ -931,6 +934,11 @@ Mention it in one line only if the user should know or decide something: a pinne
       else if ("skip" in brain) skipped = brain.skip;
       else {
         model = brain.model;
+        // Bounded: past its tool calls or its time the turn is stopped, and nothing it said is applied.
+        const turn: Turn = { abort: new AbortController(), startedAt: Date.now(), ran: false, doing: null, tools: 0, reason: w.reason };
+        const watch = setInterval(() => {
+          if (turn.tools > DREAM_MAX_TOOLS || Date.now() - turn.startedAt > DREAM_MAX_MS) turn.abort.abort();
+        }, 1_000);
         const r = await this.episode({
           kind: "wakeup",
           wakeupId: w.id,
@@ -940,7 +948,8 @@ Mention it in one line only if the user should know or decide something: a pinne
           system: DREAM_SYSTEM,
           bare: true,
           mode: "ask",
-        });
+          turn,
+        }).finally(() => clearInterval(watch));
         episodeId = r.episodeId;
         costUsd = (store.db.query("SELECT cost_usd FROM episodes WHERE id = $id").get({ id: r.episodeId }) as { cost_usd: number | null } | null)?.cost_usd ?? null;
         const decisions = parseDecisions(r.text);
@@ -952,7 +961,7 @@ Mention it in one line only if the user should know or decide something: a pinne
       }
     } catch (err) {
       error = String((err as Error).message ?? err);
-      skipped ??= `it failed: ${error}`;
+      skipped ??= /interrupt/i.test(error) ? `it ran past its ${DREAM_MAX_TOOLS} tool calls or ${DREAM_MAX_MS / 60_000} minutes and was stopped` : `it failed: ${error}`;
     }
     const wrong = changes.filter((c) => c.applied && (c.action === "archive" || c.action === "merge" || c.action === "revise")).length;
     const stats = { ...measure(store, Date.now()), reviewed: looked ? batch.length : 0, wrong, faded, duplicates, batch: batch.length };
