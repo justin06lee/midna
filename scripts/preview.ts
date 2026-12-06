@@ -120,6 +120,22 @@ function seedDay(store: Awaited<ReturnType<typeof startDaemon>>["store"]) {
   }
 }
 
+/** The map: home, the gym and the PC bang inside its circle in 관평동, a masjid bookmarked by midna, and today's walk between them. */
+function seedMap(store: Awaited<ReturnType<typeof startDaemon>>["store"]) {
+  const HOME = { lat: 36.42585, lon: 127.38755 };
+  const GYM = { lat: 36.42585, lon: 127.39215 };
+  const PC = { lat: 36.42615, lon: 127.39255 };
+  store.location.savePlace({ name: "Home", ...HOME, category: "home" });
+  store.location.savePlace({ name: "관평주짓수", ...GYM, category: "gym", radius: 50 });
+  store.location.savePlace({ name: "PC방", ...PC, category: "pc_bang", watched: false, notes: "Where he plays with friends, 450 m from home." }, undefined, Date.now(), "midna");
+  store.location.savePlace({ name: "다이소 관평점", lat: 36.4271, lon: 127.3899, category: "shop", watched: false, remind: "HDMI cable", hours: "10:00–22:00", address: "대전 유성구 관평2로 21" }, undefined, Date.now(), "midna");
+  store.location.savePlace({ name: "Daejeon Islamic Center", lat: 36.3622, lon: 127.3566, category: "mosque", watched: false, notes: "The nearest masjid for Jumu'ah." }, undefined, Date.now(), "midna");
+  const { device } = store.devices.create("Preview iPhone", "mobile");
+  const now = Date.now();
+  const path = [HOME, { lat: 36.4262, lon: 127.3885 }, { lat: 36.4268, lon: 127.3902 }, { lat: 36.4266, lon: 127.3915 }, { lat: 36.4262, lon: 127.3922 }, PC];
+  store.location.report(device.id, path.map((p, i) => ({ ...p, at: now - (path.length - i) * 4 * 60_000, source: "precise" as const, accuracy: 10 })));
+}
+
 const home = mkdtempSync(join(tmpdir(), "midna-preview-"));
 // The stand-in kog answers with the ledger its environment names: a month ending today, or nothing yet.
 const ledger = process.env.PREVIEW_LEDGER === "none" ? null : join(import.meta.dir, "../packages/agent/test/fake-kog.ts");
@@ -128,6 +144,7 @@ else process.env.FAKE_KOG_LEDGER = "sample-today";
 const daemon = await startDaemon({ home, port: PORT, brain, tickMs: 200, introDelayMs: 50, coalesceMs: 100, https: null, vault: null, ledger });
 daemon.store.updateSettings({ quietHours: null });
 seedDay(daemon.store);
+seedMap(daemon.store);
 const host = new MidnaClient(daemon.url, readFileSync(join(home, "host.token"), "utf8").trim());
 
 const wait = async (what: string, ok: () => Promise<boolean>) => {

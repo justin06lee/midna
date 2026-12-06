@@ -10,6 +10,7 @@ import type { Midna } from "../useMidna";
 import { focusStatus, minutes } from "../focus";
 import { FocusSettings } from "./Focus";
 import { LocationSettings } from "./Location";
+import { SuggestionSettings } from "./Suggestions";
 import { ModelSheet, modelNow, type Models } from "./Models";
 
 /**
@@ -43,6 +44,7 @@ export function Settings({
   const [location, setLocation] = useState<LocationSetup | null>(null);
   const [showLocation, setShowLocation] = useState(false);
   const [showFocus, setShowFocus] = useState(focusAsk > 0);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   useEffect(() => void (focusAsk > 0 && setShowFocus(true)), [focusAsk]);
   const focus = showFocus ? null : focusStatus();
   useEffect(() => {
@@ -98,6 +100,14 @@ export function Settings({
       },
     ]);
 
+  if (showSuggestions)
+    return (
+      <>
+        <SheetBar title="Suggestions" onBack={() => setShowSuggestions(false)} onDone={onDone} />
+        <SuggestionSettings midna={midna} />
+      </>
+    );
+
   if (showFocus || showLocation)
     return (
       <>
@@ -122,6 +132,7 @@ export function Settings({
       <GroupNote>{whereAlertsGo(midna)}</GroupNote>
       <Group>
         <Row testID="settings-location" label="Location" value={locationLabel(location)} tone={location === "while-using" ? "warn" : undefined} first chevron onPress={() => setShowLocation(true)} />
+        <Row testID="settings-suggestions" label="Suggestions" chevron onPress={() => setShowSuggestions(true)} />
         {focus ? (
           <Row
             testID="settings-focus"

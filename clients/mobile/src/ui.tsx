@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { radius, type as face, useTheme } from "./theme";
@@ -203,6 +203,22 @@ export function Row({
     <Pressable testID={testID} accessibilityRole="button" accessibilityState={checked === undefined ? undefined : { selected: checked }} onPress={onPress} style={({ pressed }) => [s.row, pressed && { backgroundColor: t.fill }]}>
       {body}
     </Pressable>
+  );
+}
+
+/** A row of a Group with a switch at its right: on or off, said by the switch alone. */
+export function ToggleRow({ label, note, value, onChange, first, disabled, testID }: { label: string; note?: string; value: boolean; onChange: (on: boolean) => void; first?: boolean; disabled?: boolean; testID?: string }) {
+  const t = useTheme();
+  return (
+    <View style={s.row}>
+      <View style={[s.rowBody, !first && { borderTopColor: t.hairline, borderTopWidth: StyleSheet.hairlineWidth }]}>
+        <View style={[s.rowText, s.rowTextAlone]}>
+          <Text style={[s.rowLabel, { color: t.ink }]}>{label}</Text>
+          {note ? <Text style={[s.rowNote, { color: t.inkSoft }]}>{note}</Text> : null}
+        </View>
+        <Switch testID={testID} value={value} onValueChange={onChange} disabled={disabled} trackColor={{ true: t.accent, false: undefined }} accessibilityLabel={label} />
+      </View>
+    </View>
   );
 }
 
