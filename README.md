@@ -127,17 +127,19 @@ clients/desktop      the desktop app: Tauri 2 + React; a thin Rust shell around 
 |---|---|---|
 | **Structured state** | the objective tree, tasks, commitments both ways, calendar, people, the decision journal, notes, midna's own wakeups | Never forgotten. Things close, finish or get dropped, and the record stays |
 | **Episode log** | every message, every episode, every tool call (the audit log) | Kept and full-text searchable; never loaded whole |
-| **Facts** | small claims with an importance, links to what they're about, and a use history | Decay unless used or tied to something alive. Contradictions supersede, keeping history |
+| **Facts** | small claims with an importance, links to what they're about, a use history, and where each came from and when a source last confirmed it | Decay unless used or tied to something alive. Contradictions supersede, keeping history. The nightly dream checks them against the records |
 | **Working context** | a summary rendered from all of the above, every section capped | Rebuilt every turn and given at the end of the turn's prompt; a session carrying on gets only the sections that changed. Pinned facts sit in the system prompt, which stays byte for byte the same so the prompt cache keeps it |
 
 **Forgetting:** a fact's strength halves with disuse, at a rate set by its importance (3 days for trivia, 2 years for core identity). Recall renews it. A link to an active goal, an open commitment, a person or an unreviewed decision holds it up. Each night, facts below the line are archived: taken out of recall, not deleted. Pinned facts never fade.
+
+**The dream:** at 02:00 midna checks a few dozen facts against the records: the tasks, commitments, goals, calendar and the messages since each fact was remembered. Duplicates are archived for free. One Sonnet turn on read-only tools then archives what is stale or finished, revises what changed, merges near-copies and confirms what a source shows. Every change keeps the old fact and a reason. Pinned facts are only flagged for you. The report says what changed and why, with a few health numbers, and the morning brief mentions it only when something matters. Recall gives every fact its age, source and confidence. See [docs/memory.md](docs/memory.md).
 
 **Objectives:** every task points up to a goal, and the context flags tasks that don't. Changing a goal is a renegotiation: it takes a reason, and the change is recorded. That is how midna tells a change of mind from drift.
 
 ## Proactivity
 
 - **Wakeups:** midna schedules its own future, e.g. "check whether Bob replied", "the deadline is in two days". Reminders you ask for are delivered verbatim at their time, without waking a model.
-- **Rituals:** a morning brief at 08:00, an evening review at 21:00, a weekly review on Sunday at 18:00, and memory upkeep at 03:30. All are configurable.
+- **Rituals:** a morning brief at 08:00, an evening review at 21:00, a weekly review on Sunday at 18:00, and the memory dream at 02:00. The three reviews are configurable.
 - **Interruption budget:** every message is *urgent*, *normal* or *fyi*. Non-urgent news waits out quiet hours (23:00–08:00 by default). Clients replay by stream position, so a held message is never missed.
 - **Continuity:** when you reply to something midna sent on its own, the chat brain sees what it sent. Several quick messages arrive as one turn.
 

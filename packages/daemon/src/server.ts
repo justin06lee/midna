@@ -3,8 +3,8 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
 import { arch, hostname, platform } from "node:os";
-import { HOUR, MAIN, DAY, fmt, type Device, type Store } from "@midna/core";
-import { QUEUE_PREFIX, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
+import { DREAM_REASON, HOUR, MAIN, DAY, fmt, type Device, type Store } from "@midna/core";
+import { DREAM_TOOLS, QUEUE_PREFIX, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
 import {
   Account,
   AlarmReport,
@@ -180,8 +180,12 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     if (!safeEqual(bearer(c), deps.mcpToken)) return c.json({ error: "unauthorized" }, 401);
     const episodeId = Number(c.req.param("episode"));
     if (!store.log.episodeExists(episodeId)) return c.json({ error: "unknown episode" }, 404);
-    const episode = store.db.query("SELECT kind, conversation_id FROM episodes WHERE id = $id").get({ id: episodeId }) as { kind: "chat" | "wakeup"; conversation_id: string | null };
-    return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
+    const episode = store.db
+      .query("SELECT e.kind, e.conversation_id, w.reason FROM episodes e LEFT JOIN wakeups w ON w.id = e.wakeup_id WHERE e.id = $id")
+      .get({ id: episodeId }) as { kind: "chat" | "wakeup"; conversation_id: string | null; reason: string | null };
+    // The nightly dream's model reads only: its verdicts come back as text, applied under the daemon's guards.
+    const only = episode.kind === "wakeup" && episode.reason === DREAM_REASON ? { only: DREAM_TOOLS } : {};
+    return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, ...only, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
   });
 
   // ── everything else needs a paired device ────────────────────────────

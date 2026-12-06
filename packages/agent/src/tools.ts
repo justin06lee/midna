@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FACT_KINDS, HORIZONS, MAIN, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type Store } from "@midna/core";
+import { FACT_KINDS, HORIZONS, MAIN, ageOf, confidence, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type ScoredFact, type Store } from "@midna/core";
 import { ALARM_LABEL_MAX, MAX_ATTACHMENTS_PER_MESSAGE, PLACE_RADIUS_DEFAULT, PLACE_RADIUS_MAX, PLACE_RADIUS_MIN, metresBetween, onPhone, type Alarm, type Attachment, type LocationPoint, type Op, type Place } from "@midna/protocol";
 import { attach, liftLocalImages, workspaceCopy, type FileRef } from "./attachments.ts";
 import type { HandsHandle, HandsOutcome, HandsRequest } from "./hands.ts";
@@ -35,7 +35,27 @@ export interface ToolContext {
   syncFocus?: () => Promise<{ sent: number; errors: string[] }>;
   /** Give the phones the alarms now (a silent push). Without it, the phone gets them the next time the app is opened. */
   syncAlarms?: () => Promise<{ sent: number; errors: string[] }>;
+  /** Serve only these tools (the nightly dream's read-only set); every tool when left out. */
+  only?: ReadonlySet<string>;
 }
+
+/**
+ * What the nightly dream's model may call: reading only. Its verdicts come
+ * back as text and the daemon applies them under its guards, so nothing it
+ * can reach changes memory or the records (docs/memory.md).
+ */
+export const DREAM_TOOLS: ReadonlySet<string> = new Set([
+  "recall",
+  "history_search",
+  "tasks_list",
+  "commitments_list",
+  "goals_list",
+  "calendar_list",
+  "decisions_list",
+  "notes_search",
+  "note_read",
+  "people_find",
+]);
 
 /** What the permission tools need of the daemon. */
 export interface PermissionsHandle {
@@ -89,6 +109,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
 
   /** Register a tool whose calls are audited and whose errors come back as text. */
   function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, run: (args: z.infer<z.ZodObject<S>>) => unknown) {
+    if (ctx.only && !ctx.only.has(name)) return;
     server.registerTool(name, { description, inputSchema: shape }, (async (args: z.infer<z.ZodObject<S>>): Promise<Result> => {
       store.log.action(ctx.episodeId, name, args);
       try {
@@ -654,32 +675,96 @@ export function createToolServer(ctx: ToolContext): McpServer {
   );
 
   // ── memory ───────────────────────────────────────────────────────────
+  const evidence = z
+    .string()
+    .optional()
+    .describe('Where this comes from, in a few words: "the user said so", "task #12", "calendar", "inferred from how they plan their week"');
+  const confirmed = z.boolean().optional().describe("The user told you this, or confirmed it, in this conversation: it counts as checked today");
+  /** Who confirms a fact the model marks confirmed: the user, in this kind of turn. */
+  const byUser = (yes: boolean | undefined) => (yes ? `the user (${ctx.episodeKind} ${fmt(Date.now(), tz()).slice(0, 10)})` : undefined);
   tool(
     "remember",
-    "Store one durable fact about the user or their world, as a short standalone claim. importance: 1 trivia … 5 useful … 8 shapes how you help … 10 core identity. Link it to the goals/people it concerns so it stays strong while they matter.",
+    "Store one durable fact about the user or their world, as a short standalone claim. importance: 1 trivia … 5 useful … 8 shapes how you help … 10 core identity. Link it to the goals/people it concerns so it stays strong while they matter. Not for the status of work (open, done, due): that lives in tasks, commitments and the calendar, and a fact holding it goes stale. Revise a fact that changed rather than adding a second one.",
     {
       content: z.string(),
       kind: z.enum(FACT_KINDS as [string, ...string[]]),
       importance: z.number().int().min(1).max(10),
       pinned: z.boolean().optional(),
       about: z.array(z.object({ entity: z.enum(["goal", "person", "task", "commitment", "decision"]), id })).optional(),
+      evidence,
+      confirmed,
     },
     (a) => {
-      const f = store.memory.remember({ content: a.content, kind: a.kind as never, importance: a.importance, pinned: a.pinned, source: `${ctx.episodeKind}:${ctx.episodeId ?? "?"}`, links: a.about });
+      const f = store.memory.remember({
+        content: a.content,
+        kind: a.kind as never,
+        importance: a.importance,
+        pinned: a.pinned,
+        source: `${ctx.episodeKind}:${ctx.episodeId ?? "?"}`,
+        links: a.about,
+        ...(a.evidence ? { evidence: a.evidence } : a.confirmed ? { evidence: "the user said so" } : {}),
+        ...(a.confirmed ? { verifiedBy: byUser(true) } : {}),
+      });
       return `remembered #${f.id}`;
     },
   );
+  /** A fact as recall gives it: what it says, and how far to trust it as current. */
+  const cited = (f: ScoredFact) => {
+    const now = Date.now();
+    return {
+      id: f.id,
+      content: f.content,
+      kind: f.kind,
+      importance: f.importance,
+      pinned: !!f.pinned,
+      since: t(f.created_at),
+      age: ageOf(f.created_at, now),
+      source: f.evidence ?? f.source ?? "unknown",
+      verified: f.verified_at ? `${ageOf(f.verified_at, now)}, by ${f.verified_by ?? "?"}` : "never",
+      confidence: confidence(f, now),
+      ...(f.flag ? { flagged: f.flag } : {}),
+      links: f.links,
+    };
+  };
   tool(
     "recall",
-    "Search memory for facts relevant to a query. Recalling renews a memory's strength.",
+    "Search memory for facts relevant to a query. Each comes with its age, source, when a source last confirmed it and a confidence (high: confirmed in the last 30 days or pinned; low: old and never confirmed). Say a low-confidence fact as what you remember and when, not as current; check it if it matters. Recalling renews a memory's strength.",
     { query: z.string(), kind: z.enum(FACT_KINDS as [string, ...string[]]).optional(), limit: z.number().int().min(1).max(30).optional() },
-    (a) => store.memory.recall(a.query, { kind: a.kind as never, limit: a.limit }).map((f) => ({ id: f.id, content: f.content, kind: f.kind, importance: f.importance, pinned: !!f.pinned, since: t(f.created_at), links: f.links })),
+    // The dream reads without renewing: looking isn't using.
+    (a) => store.memory.recall(a.query, { kind: a.kind as never, limit: a.limit, ...(ctx.only ? { reinforce: false } : {}) }).map(cited),
   );
   tool(
     "memory_revise",
     "A remembered fact is no longer true: store the new version. The old one is kept as history.",
-    { id, content: z.string(), importance: z.number().int().min(1).max(10).optional() },
-    (a) => `revised #${a.id} → #${store.memory.revise(a.id, a.content, Date.now(), { importance: a.importance }).id}`,
+    { id, content: z.string(), importance: z.number().int().min(1).max(10).optional(), evidence, confirmed },
+    (a) =>
+      `revised #${a.id} → #${
+        store.memory.revise(a.id, a.content, Date.now(), {
+          importance: a.importance,
+          ...(a.evidence ? { evidence: a.evidence } : a.confirmed ? { evidence: "the user said so" } : {}),
+          ...(a.confirmed ? { verifiedBy: byUser(true) } : {}),
+        }).id
+      }`,
+  );
+  tool(
+    "memory_verify",
+    "A source confirms a remembered fact as it stands: the user said it again, or a record shows it. Name the source (\"the user, today\", \"task #12\", \"calendar event #40\"); another memory doesn't count. The fact counts as checked today, and any flag on it is answered.",
+    { id, source: z.string() },
+    (a) => {
+      store.memory.verify(a.id, a.source);
+      return `verified #${a.id}`;
+    },
+  );
+  tool(
+    "memory_dream_report",
+    "What last night's memory dream did: what it archived, revised, merged and flagged, why, and how memory is doing. Flagged facts need the user's word: ask when it fits, then memory_verify, memory_revise or memory_forget.",
+    {},
+    () => {
+      const d = store.dreams.latest();
+      const flagged = store.memory.flagged().map((f) => ({ id: f.id, content: f.content, pinned: !!f.pinned, flag: f.flag }));
+      if (!d) return { report: "No dream has run yet.", flagged };
+      return { at: t(d.started_at), notable: !!d.notable, report: d.report, ...(d.error ? { error: d.error } : {}), flagged };
+    },
   );
   tool("memory_forget", "Take a fact out of memory (it is archived with the reason, not erased).", { id, reason: z.string() }, (a) => {
     store.memory.forget(a.id, a.reason);

@@ -314,7 +314,8 @@ export interface TurnTokens {
 /** What started a turn, for spend: a chat, or a wakeup by where it came from. */
 export function spendKind(kind: string, wakeupKind: string | null, createdBy: string | null): SpendKind {
   if (kind === "chat") return "chat";
-  if (wakeupKind === "ritual") return "ritual";
+  // midna's own upkeep (the nightly dream) counts with the rituals.
+  if (wakeupKind === "ritual" || wakeupKind === "system") return "ritual";
   if (createdBy?.startsWith("event:")) return "event";
   if (createdBy?.startsWith("job:")) return "job";
   return "followup";

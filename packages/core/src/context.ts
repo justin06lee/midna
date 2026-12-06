@@ -1,4 +1,5 @@
 import { metresBetween, type LocationState } from "@midna/protocol";
+import { confidence, type Fact } from "./memory.ts";
 import type { Goal } from "./planning.ts";
 import type { Store } from "./store.ts";
 import { DAY, HOUR, MINUTE, fmt } from "./time.ts";
@@ -14,6 +15,17 @@ import { DAY, HOUR, MINUTE, fmt } from "./time.ts";
  * with it. Pinned facts are the exception — they never fade or reorder, so
  * they go in the system prompt (pinnedFacts).
  */
+
+/**
+ * A fact's kind and how far to trust it as current: the month it was
+ * remembered, and "confirmed" (a source checked it in the last 30 days) or
+ * "unconfirmed" (old, never checked) — nothing in between (docs/memory.md).
+ */
+function factTag(f: Fact, now: number, tz: string): string {
+  const c = confidence(f, now);
+  const when = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: tz }).format(f.created_at);
+  return `${f.kind}, ${when}${c === "high" ? ", confirmed" : c === "low" ? ", unconfirmed" : ""}`;
+}
 
 /** A section of the working context; its body is empty while there's nothing to show. */
 export interface ContextSection {
@@ -165,7 +177,10 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
       title: "People overdue for contact",
       body: capped(reconnect.map((x) => `- #${x.id} ${x.name}${x.relation ? ` (${x.relation})` : ""}, every ${x.contact_every_days}d, last ${x.last_contact_at ? fmt(x.last_contact_at, tz).slice(0, 10) : "never"}`), 600),
     },
-    { title: "What you know about the user (strongest memories)", body: capped(facts.map((f) => `- #${f.id} (${f.kind}) ${f.content}`), 3500, "(nothing yet)") },
+    {
+      title: "What you know about the user (strongest memories)",
+      body: capped(facts.map((f) => `- #${f.id} (${factTag(f, now, tz)}) ${f.content}`), 3500, "(nothing yet)"),
+    },
   ];
 }
 
