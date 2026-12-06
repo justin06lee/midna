@@ -27,6 +27,9 @@ function factTag(f: Fact, now: number, tz: string): string {
   return `${f.kind}, ${when}${c === "high" ? ", confirmed" : c === "low" ? ", unconfirmed" : ""}`;
 }
 
+/** A rule learned from friction (docs/memory.md): a procedure fact of importance 7 or more. */
+const isPlaybook = (f: Fact) => f.kind === "procedure" && f.importance >= 7;
+
 /** A section of the working context; its body is empty while there's nothing to show. */
 export interface ContextSection {
   title: string;
@@ -141,7 +144,10 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
   const wakeups = store.schedule.pending().filter((w) => w.due_at < now + DAY && w.kind !== "system");
   const reviews = p.decisions({ dueForReview: now });
   const reconnect = p.overdueContacts(now).slice(0, 5);
-  const facts = store.memory.strongest(40, now, { unpinned: true });
+  // The playbook: rules midna learned from past conversations (procedure facts of weight), every turn, apart from the rest.
+  const strongest = store.memory.strongest(60, now, { unpinned: true });
+  const playbook = strongest.filter(isPlaybook);
+  const facts = strongest.filter((f) => !isPlaybook(f)).slice(0, 40);
 
   const due = (ms: number | null) => (ms ? (ms < now ? ` — OVERDUE since ${fmt(ms, tz)}` : ` — due ${fmt(ms, tz)}`) : "");
 
@@ -177,6 +183,7 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
       title: "People overdue for contact",
       body: capped(reconnect.map((x) => `- #${x.id} ${x.name}${x.relation ? ` (${x.relation})` : ""}, every ${x.contact_every_days}d, last ${x.last_contact_at ? fmt(x.last_contact_at, tz).slice(0, 10) : "never"}`), 600),
     },
+    { title: "Your playbook (rules learned from past conversations)", body: capped(playbook.map((f) => `- #${f.id} ${f.content}`), 2000) },
     {
       title: "What you know about the user (strongest memories)",
       body: capped(facts.map((f) => `- #${f.id} (${factTag(f, now, tz)}) ${f.content}`), 3500, "(nothing yet)"),

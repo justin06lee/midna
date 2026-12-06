@@ -1,0 +1,235 @@
+import type { Database } from "bun:sqlite";
+import type { Message } from "./log.ts";
+import type { Store } from "./store.ts";
+import { DAY, fmt } from "./time.ts";
+
+/**
+ * The self-improvement half of the dream (docs/memory.md): read the
+ * conversation since the last dream for friction — the user repeating or
+ * re-explaining, correcting a fact, "no, I meant…", frustration, midna
+ * answering a different question or assuming instead of checking — and keep
+ * a log of it: the root cause, the fix, what was done, and whether it came
+ * back. The dream applies memory and playbook fixes itself; prompt and
+ * feature fixes are filed as work for midna's developer.
+ */
+
+export const CAUSES = ["missing_context", "wrong_memory", "bad_assumption", "misread_question", "unverified", "wrong_tool_or_account", "too_long", "other"] as const;
+export type FrictionCause = (typeof CAUSES)[number];
+export const FIX_KINDS = ["memory", "playbook", "prompt", "feature", "none"] as const;
+export type FixKind = (typeof FIX_KINDS)[number];
+/** Friction findings applied in one run at most. */
+export const FRICTION_MAX = 8;
+/** Messages read in one run at most (the newest are kept), and characters each. */
+const MESSAGES_MAX = 200;
+const MESSAGE_CHARS = 700;
+const CONVERSATION_MAX = 30_000;
+
+export interface FrictionRecord {
+  id: number;
+  dream_id: number | null;
+  found_at: number;
+  message_ids: string;
+  what: string;
+  cause: string;
+  fix_kind: FixKind;
+  fix: string | null;
+  applied: string | null;
+  status: "applied" | "filed" | "done" | "declined" | "noted";
+  recurs_of: number | null;
+  recurred: number;
+  last_recurred_at: number | null;
+}
+
+/** What the dream reported about one friction point. */
+export interface FrictionFinding {
+  messages: number[];
+  what: string;
+  cause: FrictionCause;
+  fix: {
+    kind: FixKind;
+    /** memory and playbook: the claim or the rule; prompt and feature: the change, for the developer. */
+    content?: string;
+    /** memory and playbook: the fact this revises, instead of a new one. */
+    revise?: number;
+    /** memory: the fact's kind (preference by default). */
+    factKind?: string;
+  };
+  /** An earlier friction entry this one repeats. */
+  recurs?: number;
+}
+
+const CURSOR = "dream:messages";
+
+export class Friction {
+  constructor(private db: Database) {}
+
+  add(r: { dreamId: number | null; messages: number[]; what: string; cause: string; fixKind: FixKind; fix: string | null; applied: string | null; status: FrictionRecord["status"]; recursOf: number | null }, now = Date.now()): FrictionRecord {
+    return this.db
+      .query(
+        `INSERT INTO friction (dream_id, found_at, message_ids, what, cause, fix_kind, fix, applied, status, recurs_of)
+         VALUES ($dream, $now, $msgs, $what, $cause, $kind, $fix, $applied, $status, $recurs) RETURNING *`,
+      )
+      .get({ dream: r.dreamId, now, msgs: JSON.stringify(r.messages), what: r.what, cause: r.cause, kind: r.fixKind, fix: r.fix, applied: r.applied, status: r.status, recurs: r.recursOf }) as FrictionRecord;
+  }
+
+  get(id: number): FrictionRecord | null {
+    return this.db.query("SELECT * FROM friction WHERE id = $id").get({ id }) as FrictionRecord | null;
+  }
+
+  /** The same friction came back: counted on the entry it first showed up as. */
+  recurred(id: number, now = Date.now()): void {
+    this.db.query("UPDATE friction SET recurred = recurred + 1, last_recurred_at = $now WHERE id = $id").run({ id, now });
+  }
+
+  setStatus(id: number, status: FrictionRecord["status"]): void {
+    this.db.query("UPDATE friction SET status = $status WHERE id = $id").run({ id, status });
+  }
+
+  /** The newest entries, for the dream to tell a repeat from something new. */
+  recent(limit = 30): FrictionRecord[] {
+    return this.db.query("SELECT * FROM friction ORDER BY id DESC LIMIT $n").all({ n: limit }) as FrictionRecord[];
+  }
+
+  /** Prompt and feature fixes waiting on midna's developer. */
+  work(): FrictionRecord[] {
+    return this.db.query("SELECT * FROM friction WHERE status = 'filed' ORDER BY recurred DESC, id").all() as FrictionRecord[];
+  }
+
+  /** How many were found in [from, to), and how many of those repeat an earlier one. */
+  count(from: number, to: number): { found: number; repeats: number } {
+    return this.db.query("SELECT COUNT(*) AS found, COALESCE(SUM(recurs_of IS NOT NULL), 0) AS repeats FROM friction WHERE found_at >= $from AND found_at < $to").get({ from, to }) as { found: number; repeats: number };
+  }
+
+  /** The last message the dream read; 0 before the first. */
+  cursor(store: Store): number {
+    return store.state<number>(CURSOR) ?? 0;
+  }
+
+  setCursor(store: Store, id: number): void {
+    store.setState(CURSOR, id);
+  }
+}
+
+/** The user's and midna's messages after `cursor`, the newest MESSAGES_MAX of them, in order. */
+export function conversationSince(store: Store, cursor: number): Message[] {
+  const rows = store.db
+    .query("SELECT * FROM messages WHERE id > $c AND role IN ('user','midna') ORDER BY id DESC LIMIT $n")
+    .all({ c: cursor, n: MESSAGES_MAX }) as Message[];
+  return rows.reverse();
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** The conversation as the dream reads it, then the recent friction log, to tell a repeat from something new. */
+export function frictionPacket(store: Store, messages: Message[], now: number): string {
+  const tz = store.settings().timezone;
+  let convo = messages.map((m) => `[#${m.id}] ${fmt(m.created_at, tz)} ${m.role === "user" ? "USER" : "MIDNA"}${m.client ? ` (via ${m.client})` : ""}: ${clip(m.text.replace(/\s+/g, " ").trim(), MESSAGE_CHARS)}`).join("\n");
+  if (convo.length > CONVERSATION_MAX) convo = `… (earlier cut)\n${convo.slice(convo.length - CONVERSATION_MAX)}`;
+  const log = store.friction
+    .recent(30)
+    .map((f) => `- friction #${f.id} (${fmt(f.found_at, tz).slice(0, 10)}, ${f.cause}, fix ${f.fix_kind}: ${clip(f.fix ?? "", 120)}; ${f.status}${f.recurred ? `, came back ${f.recurred}×` : ""}): ${clip(f.what, 160)}`)
+    .join("\n");
+  return `# The conversation since the last dream (${messages.length} messages)\n\n${convo || "(nothing new)"}\n\n# The friction log so far (newest first)\n\n${log || "(empty)"}\n\nToday is ${fmt(now, tz)}.`;
+}
+
+/** Findings from the model's answer: well-formed entries only. */
+export function parseFriction(raw: unknown): FrictionFinding[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FrictionFinding[] = [];
+  for (const r of raw as Array<Record<string, unknown>>) {
+    if (!r || typeof r !== "object") continue;
+    const messages = Array.isArray(r.messages) ? (r.messages as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    const what = typeof r.what === "string" ? r.what.trim() : "";
+    const fix = (r.fix && typeof r.fix === "object" ? r.fix : {}) as Record<string, unknown>;
+    const kind = String(fix.kind ?? "none") as FixKind;
+    if (!messages.length || !what || !FIX_KINDS.includes(kind)) continue;
+    const cause = (CAUSES as readonly string[]).includes(String(r.cause)) ? (String(r.cause) as FrictionCause) : "other";
+    const f: FrictionFinding = { messages, what, cause, fix: { kind } };
+    if (typeof fix.content === "string" && fix.content.trim()) f.fix.content = fix.content.trim();
+    if (Number.isInteger(Number(fix.revise)) && Number(fix.revise) > 0) f.fix.revise = Number(fix.revise);
+    if (typeof fix.factKind === "string") f.fix.factKind = fix.factKind;
+    if (Number.isInteger(Number(r.recurs)) && Number(r.recurs) > 0) f.recurs = Number(r.recurs);
+    out.push(f);
+  }
+  return out;
+}
+
+export interface FrictionChange {
+  finding: FrictionFinding;
+  /** The log entry, when it was kept. */
+  id?: number;
+  /** What was done: "remembered #45", "revised #12 → #46", "filed for the developer", or why nothing. */
+  applied: string;
+  ok: boolean;
+}
+
+const MEMORY_KINDS = new Set(["identity", "preference", "relationship", "pattern", "context", "procedure", "world"]);
+
+/**
+ * Apply friction findings under guards: only friction in tonight's messages;
+ * at most FRICTION_MAX; a memory fix is one fact (new, or a revision of an
+ * unpinned one — a pinned one is flagged), a playbook a procedure fact the
+ * context carries (importance 8); prompt and feature fixes are filed, never
+ * applied. Each is logged, and a repeat counts on the entry it repeats.
+ */
+export function applyFriction(store: Store, findings: FrictionFinding[], read: number[], dreamId: number | null, now: number): FrictionChange[] {
+  const seen = new Set(read);
+  const changes: FrictionChange[] = [];
+  for (const f of findings) {
+    const no = (applied: string) => changes.push({ finding: f, applied, ok: false });
+    if (!f.messages.some((id) => seen.has(id))) {
+      no("not about tonight's messages");
+      continue;
+    }
+    if (changes.filter((c) => c.ok).length >= FRICTION_MAX) {
+      no(`tonight's cap of ${FRICTION_MAX} reached`);
+      continue;
+    }
+    const recursOf = f.recurs && store.friction.get(f.recurs) ? f.recurs : null;
+    const source = `the user (message #${f.messages.filter((id) => seen.has(id)).at(-1)})`;
+    let applied = "nothing to do";
+    let status: FrictionRecord["status"] = "noted";
+    const kind = f.fix.kind;
+    if ((kind === "memory" || kind === "playbook") && f.fix.content) {
+      const evidence = `friction: ${clip(f.what, 160)}`;
+      const target = f.fix.revise ? store.memory.get(f.fix.revise) : null;
+      if (target && target.archived_at === null && target.pinned) {
+        store.memory.setFlag(target.id, `friction: ${clip(f.what, 120)}; would revise to "${clip(f.fix.content, 200)}"`);
+        applied = `flagged pinned #${target.id} for the user`;
+      } else if (target && target.archived_at === null) {
+        const next = store.memory.revise(target.id, f.fix.content, now, { reason: `dream: ${evidence}`, evidence, verifiedBy: source, ...(kind === "playbook" ? { importance: Math.max(8, target.importance) } : {}) });
+        // Made by the dream: looked at already, so a run later today doesn't read it again.
+        store.memory.reviewed([next.id], now);
+        applied = `revised #${target.id} → #${next.id}`;
+      } else {
+        const factKind = kind === "playbook" ? "procedure" : MEMORY_KINDS.has(f.fix.factKind ?? "") ? f.fix.factKind! : "preference";
+        const fact = store.memory.remember({ content: f.fix.content, kind: factKind as never, importance: kind === "playbook" ? 8 : 7, evidence, verifiedBy: source, source: "dream" }, now);
+        store.memory.reviewed([fact.id], now);
+        applied = `${kind === "playbook" ? "playbook" : "remembered"} #${fact.id}`;
+      }
+      status = "applied";
+    } else if (kind === "prompt" || kind === "feature") {
+      applied = "filed for midna's developer";
+      status = "filed";
+    }
+    const rec = store.friction.add({ dreamId, messages: f.messages, what: f.what, cause: f.cause, fixKind: kind, fix: f.fix.content ?? null, applied, status, recursOf }, now);
+    if (recursOf) store.friction.recurred(recursOf, now);
+    changes.push({ finding: f, id: rec.id, applied, ok: true });
+  }
+  return changes;
+}
+
+/** The success measure: friction per 100 of the user's messages, this week against the week before, and how much repeats. */
+export function frictionHealth(store: Store, now: number): { per100: number | null; per100Before: number | null; repeats7d: number; open: number } {
+  const users = (from: number, to: number) => (store.db.query("SELECT COUNT(*) AS n FROM messages WHERE role = 'user' AND created_at >= $from AND created_at < $to").get({ from, to }) as { n: number }).n;
+  const rate = (from: number, to: number) => {
+    const n = users(from, to);
+    return n ? (100 * store.friction.count(from, to).found) / n : null;
+  };
+  return {
+    per100: rate(now - 7 * DAY, now + 1),
+    per100Before: rate(now - 14 * DAY, now - 7 * DAY),
+    repeats7d: store.friction.count(now - 7 * DAY, now + 1).repeats,
+    open: store.friction.work().length,
+  };
+}

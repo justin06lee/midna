@@ -605,6 +605,27 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX dreams_started ON dreams(started_at);
   `,
+  // The friction log (docs/memory.md): each place the dream found the user
+  // had to repeat, correct or re-explain — its messages, the root cause, the
+  // fix and what was done about it — and whether it came back since.
+  `
+  CREATE TABLE friction (
+    id INTEGER PRIMARY KEY,
+    dream_id INTEGER REFERENCES dreams(id),
+    found_at INTEGER NOT NULL,
+    message_ids TEXT NOT NULL,
+    what TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    fix_kind TEXT NOT NULL CHECK (fix_kind IN ('memory','playbook','prompt','feature','none')),
+    fix TEXT,
+    applied TEXT,
+    status TEXT NOT NULL CHECK (status IN ('applied','filed','done','declined','noted')),
+    recurs_of INTEGER REFERENCES friction(id),
+    recurred INTEGER NOT NULL DEFAULT 0,
+    last_recurred_at INTEGER
+  );
+  CREATE INDEX friction_found ON friction(found_at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

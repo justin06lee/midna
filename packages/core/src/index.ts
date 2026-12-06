@@ -13,6 +13,7 @@ export { Log, MAIN, replyRef, spendKind, type Conversation, type Message, type T
 export {
   DREAM_BATCH,
   DREAM_CRON,
+  DREAM_DAILY_USD,
   DREAM_MAX_ARCHIVES,
   DREAM_MAX_USD,
   DREAM_REASON,
@@ -26,6 +27,8 @@ export {
   overlap,
   packet,
   parseDecisions,
+  parseDream,
+  REVIEW_EVERY_MS,
   pickBatch,
   provenanceLine,
   readsLikeStatus,
@@ -37,6 +40,22 @@ export {
   type DreamRecord,
   type DreamStats,
 } from "./dream.ts";
+export {
+  CAUSES,
+  FIX_KINDS,
+  FRICTION_MAX,
+  Friction,
+  applyFriction,
+  conversationSince,
+  frictionHealth,
+  frictionPacket,
+  parseFriction,
+  type FixKind,
+  type FrictionCause,
+  type FrictionChange,
+  type FrictionFinding,
+  type FrictionRecord,
+} from "./friction.ts";
 export { Memory, FACT_KINDS, ARCHIVE_BELOW, FRESH_MS, ageOf, confidence, freshness, strength, type Confidence, type Fact, type FactKind, type LinkEntity, type ScoredFact } from "./memory.ts";
 export {
   Planning,

@@ -6,6 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DREAM_REASON, type DreamStats } from "@midna/core";
 import { BrainError, DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
+import { MidnaClient } from "@midna/protocol";
+import { readFileSync } from "node:fs";
 import { startDaemon, type RunningDaemon } from "../src/index.ts";
 
 /**
@@ -165,7 +167,93 @@ describe("the memory dream", () => {
     dreamNow();
     const dream = await until("the dream", () => (s.dreams.latest()!.id !== last ? s.dreams.latest() : null));
     expect(s.memory.get(f.id)!.archived_at).toBeNull();
-    expect(dream.report).toContain("the model pass was skipped: its answer wasn't a JSON array, so nothing changed");
+    expect(dream.report).toContain("the model pass was skipped: its answer wasn't the JSON asked for, so nothing changed");
     expect(dream.notable).toBe(0);
+  });
+
+  test("friction in the conversation since the last run: memory and playbook fixes applied, the rest filed; run again, nothing new is read", async () => {
+    const s = daemon.store;
+    const client = new MidnaClient(daemon.url, readFileSync(join(home, "host.token"), "utf8").trim());
+    const say = (role: "user" | "midna", text: string) => s.log.addMessage({ conversationId: "main", role, text, client: role === "user" ? "imsg" : "chat", seen: true }).id;
+    const q = say("user", "can caveira's traction help us get Korean funding?");
+    const a = say("midna", "Nova is a good fit, and you keep the IP.");
+    const angry = say("user", "no, I asked about caveira's traction, not Nova. read the question");
+    const inbox = say("user", "and send it from the caveira inbox, not my personal one");
+    let packetSeen = "";
+    answer = async (run) => {
+      packetSeen = run.prompt;
+      return JSON.stringify({
+        facts: [],
+        friction: [
+          { messages: [q, a, angry], what: "answered about Nova when asked about caveira's traction", cause: "misread_question", fix: { kind: "playbook", content: "When Justin asks about funding for caveira, answer from caveira's own traction first" } },
+          { messages: [inbox], what: "sent from the personal inbox", cause: "wrong_tool_or_account", fix: { kind: "memory", content: "Justin sends caveira mail from the caveira inbox, never his personal one" } },
+          { messages: [angry], what: "no check of what was asked before answering", cause: "misread_question", fix: { kind: "prompt", content: "Restate the question in one line before a long answer" } },
+          { messages: [999999], what: "old news", cause: "other", fix: { kind: "memory", content: "should not land" } },
+        ],
+      });
+    };
+    const before = runs.length;
+    const r = await client.dream();
+    expect(runs.length).toBe(before + 1);
+    expect(packetSeen).toContain(`[#${angry}]`);
+    expect(packetSeen).toContain("USER (via imsg): no, I asked about caveira's traction");
+    const playbook = s.memory.live().find((f) => f.content.startsWith("When Justin asks about funding"))!;
+    expect(playbook).toMatchObject({ kind: "procedure", importance: 8, verified_by: `the user (message #${angry})` });
+    expect(s.memory.live().some((f) => f.content.startsWith("Justin sends caveira mail"))).toBe(true);
+    expect(s.memory.live().some((f) => f.content === "should not land")).toBe(false);
+    expect(r.work.map((w) => w.fix)).toEqual(["Restate the question in one line before a long answer"]);
+    expect(r.dream!.report).toContain("friction #");
+    expect(r.dream!.report).toContain("→ playbook #");
+    expect(r.dream!.report).toContain("→ filed for midna's developer");
+    expect(r.dream!.report).toMatch(/Friction: 3 found in 4 new message\(s\)/);
+    // The playbook is in every turn's context from now on.
+    const { contextSections } = await import("@midna/core");
+    expect(contextSections(s, Date.now()).find((x) => x.title.startsWith("Your playbook"))!.body).toContain("When Justin asks about funding");
+
+    // Again at once: nothing new to read, no model turn, nothing spent.
+    const again = await client.dream();
+    expect(runs.length).toBe(before + 1);
+    expect(again.dream!.report).toContain("the model pass was skipped: nothing new since the last run");
+    expect(again.dream!.costUsd).toBeNull();
+
+    // A repeat of an entry counts on it, and is worth the morning brief.
+    const first = s.friction.recent(10).find((f) => f.fix_kind === "playbook")!;
+    const repeat = say("user", "again you talked about Nova. caveira's traction!");
+    answer = async () => JSON.stringify({ facts: [], friction: [{ messages: [repeat], what: "Nova again", cause: "misread_question", recurs: first.id, fix: { kind: "playbook", revise: playbook.id, content: "When Justin asks about funding for caveira, answer only from caveira's own traction; never bring up Nova unless he does" } }] });
+    const third = await client.dream();
+    expect(s.friction.get(first.id)!.recurred).toBe(1);
+    expect(third.dream!.notable).toBe(true);
+    expect(s.memory.get(playbook.id)!.superseded_by).not.toBeNull();
+    expect(third.dream!.report).toContain(`repeats #${first.id}`);
+  });
+
+  test("the memory_dream tool sets the dream going after the turn; one at a time", async () => {
+    const s = daemon.store;
+    const said = s.log.addMessage({ conversationId: "main", role: "user", text: "you keep forgetting my brother's name", client: "chat", seen: true }).id;
+    const last = s.dreams.latest()!.id;
+    let replies: string[] = [];
+    answer = async (run, tools) => {
+      if (run.systemPrompt.startsWith("You are the memory keeper")) return JSON.stringify({ facts: [], friction: [] });
+      const call = async () => ((await tools.callTool({ name: "memory_dream", arguments: {} })) as { content: Array<{ text: string }> }).content[0]!.text;
+      replies = [await call(), await call()];
+      return "ok";
+    };
+    s.schedule.add({ dueAt: Date.now(), reason: "check on the brother thing", tz: "Asia/Seoul" });
+    const dream = await until("the dream", () => (s.dreams.latest()!.id !== last ? s.dreams.latest() : null));
+    expect(replies[0]).toContain("the dream starts in a moment");
+    expect(replies[1]).toContain("already on its way");
+    expect(JSON.parse(dream.stats!).messages).toBeGreaterThanOrEqual(1);
+    expect(s.friction.cursor(s)).toBeGreaterThanOrEqual(said);
+  });
+
+  test("past the day's budget only the free part runs", async () => {
+    const s = daemon.store;
+    s.db.query("UPDATE dreams SET cost_usd = 2 WHERE id = (SELECT MAX(id) FROM dreams)").run();
+    s.log.addMessage({ conversationId: "main", role: "user", text: "one more thing", client: "chat", seen: true });
+    const before = runs.length;
+    const client = new MidnaClient(daemon.url, readFileSync(join(home, "host.token"), "utf8").trim());
+    const r = await client.dream();
+    expect(runs.length).toBe(before);
+    expect(r.dream!.report).toMatch(/the dreams of the last 24 hours spent \$\d+\.\d\d, past the \$1\.50 a day they may/);
   });
 });

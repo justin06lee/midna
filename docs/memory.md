@@ -1,6 +1,8 @@
 # Memory: provenance, one source of truth, and the nightly dream
 
-Status: design note, Dec 6 2026. Slice 1 (provenance + the dream over the facts table) is built; slice 2 (Claude Code's auto-memory) waits on a look at the host's files.
+Status: design note, Dec 6 2026. Built: provenance, the dream over the facts table, the friction review (self-improvement), and on-demand runs. Slice 2 (Claude Code's auto-memory) waits on a look at the host's files.
+
+North star, Justin's words: "you know exactly what I'm saying at all times and we're always super in sync."
 
 ## The problem
 
@@ -64,7 +66,7 @@ Ranking keeps text match first and nudges fresh, verified facts up and old unver
 
 ## The dream (slice 1)
 
-A `system` wakeup, `memory dream`, at 02:00 in the user's timezone. It replaces the 03:30 `memory maintenance` and does its fading too. It runs whatever the brain, Hermes included.
+A `system` wakeup, `memory dream`, at 02:00 in the user's timezone (and on demand, below). It replaces the 03:30 `memory maintenance` and does its fading too. It runs whatever the brain, Hermes included.
 
 1. **Deterministic, free:**
    - fade weak facts (as before);
@@ -84,6 +86,44 @@ A `system` wakeup, `memory dream`, at 02:00 in the user's timezone. It replaces 
 5. **Report** to a `dreams` table: counts, each change and why, cost, and whether anything is worth saying. It is notable when a fact of importance 7 or more changed, a pin was flagged, or there were contradictions. The morning brief reads it only then; `memory_dream_report` gives the latest to midna any time.
 
 **Cost:** one model turn on a capped batch, about $0.10–0.25 a night on Sonnet. If a dream costs more than `memory.dreamMaxUsd` (0.50), the next batch is halved. With every model at its limit, only the deterministic part runs.
+
+## Friction: the self-improvement loop
+
+**What each dream reads.** Besides the facts, each dream reads the conversation since the last run. A cursor in the state table holds the last message read; a run reads at most the newest 200 messages after it. It looks for friction:
+
+- Justin repeating or re-explaining himself, or saying "no, I meant…";
+- a fact he corrected;
+- frustration;
+- midna answering a different question;
+- midna stating something without checking the source;
+- the wrong account, inbox or tool;
+- a reply far longer than the question needed.
+
+**What it records.** For each friction point: the messages, what happened, the root cause, and a fix. The causes are `missing_context`, `wrong_memory`, `bad_assumption`, `misread_question`, `unverified`, `wrong_tool_or_account`, `too_long` and `other`. The model picks the fix in this order:
+
+1. **memory**: one fact or preference, new, or revising an existing one;
+2. **playbook**: a rule in the form "When …, …", kept as a `procedure` fact of importance 8. The context shows these in their own section, "Your playbook", every turn;
+3. **prompt**: a change to midna's instructions;
+4. **feature**: a tool or capability midna lacks.
+
+**What the dream applies itself.** Memory and playbook fixes only:
+- each counts as confirmed by the user's message;
+- a pinned target is flagged instead;
+- at most 8 a run.
+
+Prompt and feature fixes are **filed** as work for midna's developer: `midna dream`, `GET /v1/dream`, and `memory_dream_report`'s `work` list.
+
+**The `friction` log.** Every entry is kept: found when, its cause and fix, what was done, and its status (`applied`, `filed`, `done`, `declined`, `noted`). A finding that repeats an earlier entry names it (`recurs`). The earlier entry's `recurred` count goes up, the model is asked for a stronger fix, and the report becomes notable for the morning brief.
+
+**Success measure.** Friction per 100 of Justin's messages, this week against the week before. Repeats should fall to zero.
+
+## Running it on demand
+
+- **The command:** `midna dream` runs it now and prints the report and the open work. `midna dream last` shows the last run. Over HTTP it is `POST /v1/dream` and `GET /v1/dream`, for cli, desktop, mobile and host tokens.
+- **The tool:** midna's `memory_dream` sets a one-off `memory dream (asked)` wakeup that runs right after the turn, and refuses to set a second while one waits.
+- **Concurrency:** a dream already running is joined, never doubled.
+- **Incremental:** facts looked at in the last 20 hours are skipped, facts the dream creates count as looked at, and messages before the cursor are never read again. A second run with nothing new makes no model call and costs nothing.
+- **The budget:** all dreams in 24 hours may spend $1.50 together. Past it, only the free part runs.
 
 ## Measuring fewer hallucinations
 

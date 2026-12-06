@@ -30,12 +30,16 @@ export const DREAM_BATCH = 40;
 export const DREAM_MAX_ARCHIVES = 15;
 /** A dream that cost more than this halves the next night's batch. */
 export const DREAM_MAX_USD = 0.5;
+/** All dreams in 24 hours, nightly and asked for, cost at most this: past it, only the free part runs. */
+export const DREAM_DAILY_USD = 1.5;
 /** Token overlap at or above which two facts of a kind say the same thing. */
 export const NEAR_DUPLICATE = 0.85;
 /** Token overlap at which two facts are worth reading side by side: one may contradict the other. */
 const SIMILAR = 0.4;
 /** A fact that reads like status is looked at once it is this old. */
 const STATUS_AFTER_MS = 2 * DAY;
+/** A fact the dream looked at is left alone this long, so a dream run again the same day reads only what's new. */
+export const REVIEW_EVERY_MS = 20 * 60 * 60_000;
 /** The packet stays under this many characters. */
 const PACKET_MAX = 40_000;
 
@@ -150,7 +154,8 @@ export function linkStates(db: Database, factId: number): Array<{ entity: string
  * the model may flag them, never change them.
  */
 export function pickBatch(store: Store, now: number, max = DREAM_BATCH): DreamPick[] {
-  const facts = store.memory.live();
+  // Incremental: what a dream looked at within the day waits, so running it again costs nothing new.
+  const facts = store.memory.live().filter((f) => f.reviewed_at === null || now - f.reviewed_at >= REVIEW_EVERY_MS);
   const picked = new Map<number, DreamPick>();
   const add = (f: Fact, why: string) => {
     const p = picked.get(f.id);
@@ -311,6 +316,28 @@ export function parseDecisions(text: string): DreamDecision[] | null {
   return out;
 }
 
+/**
+ * The whole answer: `{"facts": [...], "friction": [...]}`, in a fence or
+ * bare; a bare array is the facts alone. Null when there is no JSON to read,
+ * and nothing changes.
+ */
+export function parseDream(text: string): { facts: DreamDecision[]; friction: unknown[] } | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
+  const start = fenced.indexOf("{");
+  const bracket = fenced.indexOf("[");
+  if (start >= 0 && (bracket < 0 || start < bracket)) {
+    try {
+      const o = JSON.parse(fenced.slice(start, fenced.lastIndexOf("}") + 1)) as { facts?: unknown; friction?: unknown };
+      const facts = parseDecisions(JSON.stringify(Array.isArray(o.facts) ? o.facts : [])) ?? [];
+      return { facts, friction: Array.isArray(o.friction) ? o.friction : [] };
+    } catch {
+      return null;
+    }
+  }
+  const facts = parseDecisions(text);
+  return facts ? { facts, friction: [] } : null;
+}
+
 /** Evidence that names a source — a row, the calendar, a note, a message, the user — rather than another memory. */
 export function namesSource(evidence: string | undefined): boolean {
   if (!evidence) return false;
@@ -461,6 +488,15 @@ export interface DreamStats {
   faded: number;
   duplicates: number;
   batch: number;
+  /** Messages read for friction this run, and the friction found in them. */
+  messages?: number;
+  friction?: number;
+  /** Friction per 100 of the user's messages, this week and the week before (null without messages). */
+  frictionPer100?: number | null;
+  frictionPer100Before?: number | null;
+  /** Friction this week that repeats an earlier entry, and prompt/feature fixes waiting on the developer. */
+  frictionRepeats7d?: number;
+  frictionOpen?: number;
 }
 
 export function measure(store: Store, now: number): Pick<DreamStats, "live" | "pinned" | "flagged" | "fresh" | "corrections7d"> {
@@ -491,7 +527,16 @@ export function notable(changes: DreamChange[]): boolean {
 const quote = (s: string) => `"${clip(oneLine(s), 90)}"`;
 
 /** The dream's report: what changed and why, then how memory is doing. Short; the morning brief quotes it only when it matters. */
-export function renderReport(r: { at: number; tz: string; changes: DreamChange[]; stats: DreamStats; model: string | null; costUsd: number | null; skipped?: string }): string {
+export function renderReport(r: {
+  at: number;
+  tz: string;
+  changes: DreamChange[];
+  stats: DreamStats;
+  model: string | null;
+  costUsd: number | null;
+  skipped?: string;
+  friction?: Array<{ id?: number; what: string; cause: string; applied: string; repeats?: number }>;
+}): string {
   const applied = r.changes.filter((c) => c.applied);
   const lines: string[] = [];
   const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -510,10 +555,17 @@ export function renderReport(r: { at: number; tz: string; changes: DreamChange[]
   if (r.stats.faded) lines.push(`- ${r.stats.faded} faded fact(s) archived (unused, unimportant)`);
   const refused = r.changes.filter((c) => !c.applied && c.refused && !c.refused.startsWith("no source named"));
   if (refused.length) lines.push(`- ${refused.length} verdict(s) not applied (${[...new Set(refused.map((c) => c.refused))].join("; ")})`);
+  for (const f of r.friction ?? []) lines.push(`- friction${f.id ? ` #${f.id}` : ""} (${f.cause}${f.repeats ? `, repeats #${f.repeats}` : ""}): ${clip(oneLine(f.what), 160)} → ${f.applied}`);
   if (r.skipped) lines.push(`- the model pass was skipped: ${r.skipped}`);
   lines.push(
     `Health: ${r.stats.live} live facts (${r.stats.pinned} pinned, ${r.stats.flagged} flagged); ${pct(r.stats.fresh)} confirmed in the last 30 days; ${r.stats.corrections7d} correction(s) by the user this week; tonight ${r.stats.wrong} of ${r.stats.reviewed} looked at were wrong, stale or duplicated${r.stats.reviewed ? ` (${pct(r.stats.wrong / r.stats.reviewed)})` : ""}.`,
   );
+  if (r.stats.messages !== undefined) {
+    const rate = (x: number | null | undefined) => (x === null || x === undefined ? "n/a" : x.toFixed(1));
+    lines.push(
+      `Friction: ${r.stats.friction ?? 0} found in ${r.stats.messages} new message(s); ${rate(r.stats.frictionPer100)} per 100 of the user's messages this week (${rate(r.stats.frictionPer100Before)} the week before); ${r.stats.frictionRepeats7d ?? 0} repeat(s) this week; ${r.stats.frictionOpen ?? 0} fix(es) waiting on the developer.`,
+    );
+  }
   if (r.model) lines.push(`Model: ${r.model}${r.costUsd !== null ? `, $${r.costUsd.toFixed(2)}` : ""}.`);
   return lines.join("\n");
 }

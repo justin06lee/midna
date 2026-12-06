@@ -3,25 +3,32 @@ import { join } from "node:path";
 import {
   DREAM_BATCH,
   DREAM_CRON,
+  DREAM_DAILY_USD,
   DREAM_MAX_USD,
   DREAM_REASON,
   MAIN,
   HOUR,
   applyDecisions,
+  applyFriction,
   archiveDuplicates,
+  conversationSince,
+  frictionHealth,
+  frictionPacket,
   contextSections,
   fmt,
   logTail,
   measure,
   notable,
   packet,
-  parseDecisions,
+  parseDream,
+  parseFriction,
   pickBatch,
   pinnedFacts,
   renderNow,
   renderReport,
   type ContextSection,
   type DreamChange,
+  type FrictionChange,
   type DreamPick,
   type DreamRecord,
   type Message,
@@ -34,6 +41,7 @@ import { liftLocalImages, workspaceCopy } from "./attachments.ts";
 import { BrainCappedError, BrainError, Inbox, resolveModel, yagamiBrain, type Brain } from "./brain.ts";
 import { brainProblem, checkBrainLive, howToSignIn, type BrainProblem } from "./check.ts";
 import type { HandsHandle } from "./hands.ts";
+import { DREAM_TOOLS } from "./tools.ts";
 import { isHermes, type TurnFile } from "./hermes.ts";
 import { DREAM_SYSTEM, INTRODUCTION, devicesSection, dreamPrompt, eventsTask, jobTask, midTurnNote, ownTask, replyNote, stateNote, systemPrompt, took, wakeupPrompt, wakeupsPrompt, type Environment } from "./prompt.ts";
 import { ruriTurn } from "./ruriTurns.ts";
@@ -153,6 +161,10 @@ export class Assistant {
   private readonly running = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
   private slots: number;
+  /** Episodes served only some of midna's tools, while they run. */
+  private readonly limited = new Map<number, ReadonlySet<string>>();
+  /** The dream running now: a second ask joins it rather than starting another. */
+  private dreaming: Promise<DreamRecord | null> | null = null;
   private readonly waiting: Array<() => void> = [];
   private readonly aborts = new Set<AbortController>();
   /** The chat turn running in each conversation, and the wakeups running, for the user's next message to reach or interrupt. */
@@ -538,6 +550,8 @@ export class Assistant {
     bare?: boolean;
     /** The mode this turn runs in, whatever the setting. */
     mode?: "autonomous" | "ask";
+    /** Only these of midna's tools are served to this episode (the dream's read-only set). */
+    tools?: ReadonlySet<string>;
   }) {
     const { store, opts } = this;
     return this.slot(async () => {
@@ -547,6 +561,7 @@ export class Assistant {
       if (e.turn) e.turn.ran = true;
       const settings = store.settings();
       const episodeId = store.log.startEpisode({ kind: e.kind, conversationId: e.conversationId, wakeupId: e.wakeupId, model: e.model, ...(e.account ? { account: e.account } : {}) });
+      if (e.tools) this.limited.set(episodeId, e.tools);
       // The system prompt stays byte for byte the same, so the prompt cache keeps it and the session's
       // transcript after it; what changes turn by turn ends the turn's prompt instead.
       const now = Date.now();
@@ -598,8 +613,14 @@ export class Assistant {
         throw err;
       } finally {
         this.aborts.delete(abort);
+        this.limited.delete(episodeId);
       }
     });
+  }
+
+  /** The tools an episode is limited to while it runs (the dream's), or undefined for all of them. */
+  toolsFor(episodeId: number): ReadonlySet<string> | undefined {
+    return this.limited.get(episodeId);
   }
 
   /** A session's turn finished having seen this state; its next turn hears only what changes from it. */
@@ -633,7 +654,7 @@ export class Assistant {
         return "done";
       }
       if (w.kind === "system") {
-        if (w.reason === DREAM_REASON) await this.dream(w);
+        if (w.reason.startsWith(DREAM_REASON)) await this.dream(w);
         else this.maintenance(w.reason);
         return "done";
       }
@@ -901,18 +922,41 @@ Mention it in one line only if the user should know or decide something: a pinne
   }
 
   /**
-   * The nightly dream (docs/memory.md): fade, archive duplicates, then one
-   * bounded model turn reads tonight's batch against the records, and its
-   * verdicts are applied under core's guards. Recorded with its report.
-   * Never throws: a failed model pass leaves memory as the free part left it.
+   * Run the dream now, as `midna dream` and the memory_dream tool ask:
+   * incremental since the last run, under the same daily cost cap. A dream
+   * already running is joined, not doubled.
    */
-  async dream(w: Wakeup, now = Date.now()): Promise<DreamRecord | null> {
+  dreamNow(): Promise<DreamRecord | null> {
+    return this.dream(null);
+  }
+
+  /**
+   * The dream (docs/memory.md), nightly at 02:00 or when asked:
+   * 1. free: fade, archive duplicates;
+   * 2. one bounded model turn reads the facts not looked at today against
+   *    the records, and the conversation since the last run for friction;
+   * 3. its answer is applied under core's guards: facts as verdicts,
+   *    friction as memory and playbook fixes, prompt and feature fixes filed;
+   * 4. recorded with its report.
+   * Never throws: a failed model pass leaves memory as the free part left
+   * it, and the conversation for the next run.
+   */
+  async dream(w: Wakeup | null, now = Date.now()): Promise<DreamRecord | null> {
+    if (this.dreaming) return this.dreaming;
+    this.dreaming = this.dreamOnce(w, now).finally(() => (this.dreaming = null));
+    return this.dreaming;
+  }
+
+  private async dreamOnce(w: Wakeup | null, now: number): Promise<DreamRecord | null> {
     const { store } = this;
     const tz = store.settings().timezone;
     const previous = store.dreams.latest();
+    const spent = (store.db.query("SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM dreams WHERE started_at > $since").get({ since: now - 24 * HOUR }) as { usd: number }).usd;
     const id = store.dreams.start(now);
     const changes: DreamChange[] = [];
+    let friction: FrictionChange[] = [];
     let batch: DreamPick[] = [];
+    let messages: Message[] = [];
     let faded = 0;
     let duplicates = 0;
     let episodeId: number | null = null;
@@ -929,33 +973,40 @@ Mention it in one line only if the user should know or decide something: a pinne
       // A dream that cost too much halves the next one.
       const size = previous?.cost_usd != null && previous.cost_usd > DREAM_MAX_USD ? Math.floor(DREAM_BATCH / 2) : DREAM_BATCH;
       batch = pickBatch(store, now, size);
+      messages = conversationSince(store, store.friction.cursor(store));
       const brain = this.dreamBrain();
-      if (!batch.length) skipped = "nothing to look at";
+      if (!batch.length && !messages.length) skipped = "nothing new since the last run";
+      else if (spent >= DREAM_DAILY_USD) skipped = `the dreams of the last 24 hours spent $${spent.toFixed(2)}, past the $${DREAM_DAILY_USD.toFixed(2)} a day they may`;
       else if ("skip" in brain) skipped = brain.skip;
       else {
         model = brain.model;
         // Bounded: past its tool calls or its time the turn is stopped, and nothing it said is applied.
-        const turn: Turn = { abort: new AbortController(), startedAt: Date.now(), ran: false, doing: null, tools: 0, reason: w.reason };
+        const turn: Turn = { abort: new AbortController(), startedAt: Date.now(), ran: false, doing: null, tools: 0, reason: DREAM_REASON };
         const watch = setInterval(() => {
           if (turn.tools > DREAM_MAX_TOOLS || Date.now() - turn.startedAt > DREAM_MAX_MS) turn.abort.abort();
         }, 1_000);
         const r = await this.episode({
           kind: "wakeup",
-          wakeupId: w.id,
-          prompt: dreamPrompt(packet(store, batch, now)),
+          ...(w ? { wakeupId: w.id } : {}),
+          prompt: dreamPrompt(packet(store, batch, now), messages.length ? frictionPacket(store, messages, now) : undefined),
           model: brain.model,
           ...(brain.account ? { account: brain.account } : {}),
           system: DREAM_SYSTEM,
           bare: true,
           mode: "ask",
+          tools: DREAM_TOOLS,
           turn,
         }).finally(() => clearInterval(watch));
         episodeId = r.episodeId;
         costUsd = (store.db.query("SELECT cost_usd FROM episodes WHERE id = $id").get({ id: r.episodeId }) as { cost_usd: number | null } | null)?.cost_usd ?? null;
-        const decisions = parseDecisions(r.text);
-        if (!decisions) skipped = "its answer wasn't a JSON array, so nothing changed";
+        const answer = parseDream(r.text);
+        if (!answer) skipped = "its answer wasn't the JSON asked for, so nothing changed";
         else {
-          changes.push(...applyDecisions(store, decisions, batch.map((p) => p.fact.id), Date.now()));
+          const at = Date.now();
+          changes.push(...applyDecisions(store, answer.facts, batch.map((p) => p.fact.id), at));
+          friction = applyFriction(store, parseFriction(answer.friction), messages.map((m) => m.id), id, at);
+          // Read: the next run starts after these messages.
+          if (messages.length) store.friction.setCursor(store, messages.at(-1)!.id);
           looked = true;
         }
       }
@@ -963,11 +1014,29 @@ Mention it in one line only if the user should know or decide something: a pinne
       error = String((err as Error).message ?? err);
       skipped ??= /interrupt/i.test(error) ? `it ran past its ${DREAM_MAX_TOOLS} tool calls or ${DREAM_MAX_MS / 60_000} minutes and was stopped` : `it failed: ${error}`;
     }
+    const at = Date.now();
     const wrong = changes.filter((c) => c.applied && (c.action === "archive" || c.action === "merge" || c.action === "revise")).length;
-    const stats = { ...measure(store, Date.now()), reviewed: looked ? batch.length : 0, wrong, faded, duplicates, batch: batch.length };
-    const report = renderReport({ at: now, tz, changes, stats, model, costUsd, ...(skipped ? { skipped } : {}) });
-    store.dreams.finish(id, { episodeId, model, costUsd, stats, changes, report, notable: notable(changes), error });
-    console.log(`[midna] ${report.split("\n")[0]}${skipped ? ` (model pass skipped: ${skipped})` : ""}`);
+    const health = frictionHealth(store, at);
+    const stats = {
+      ...measure(store, at),
+      reviewed: looked ? batch.length : 0,
+      wrong,
+      faded,
+      duplicates,
+      batch: batch.length,
+      messages: looked ? messages.length : 0,
+      friction: friction.filter((f) => f.ok).length,
+      frictionPer100: health.per100,
+      frictionPer100Before: health.per100Before,
+      frictionRepeats7d: health.repeats7d,
+      frictionOpen: health.open,
+    };
+    const found = friction.filter((f) => f.ok).map((f) => ({ ...(f.id ? { id: f.id } : {}), what: f.finding.what, cause: f.finding.cause, applied: f.applied, ...(f.finding.recurs ? { repeats: f.finding.recurs } : {}) }));
+    const report = renderReport({ at: now, tz, changes, stats, model, costUsd, friction: found, ...(skipped ? { skipped } : {}) });
+    // Worth the morning brief: what notable() says of the facts, or friction that came back despite its fix.
+    const worth = notable(changes) || friction.some((f) => f.ok && f.finding.recurs);
+    store.dreams.finish(id, { episodeId, model, costUsd, stats, changes, report, notable: worth, error });
+    console.log(`[midna] ${report.split("\n")[0]}${stats.friction ? `; ${stats.friction} friction point(s)` : ""}${skipped ? ` (model pass skipped: ${skipped})` : ""}`);
     return store.dreams.latest();
   }
 
