@@ -3,7 +3,7 @@ import { hostname, homedir, platform, release } from "node:os";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { Store } from "@midna/core";
-import { Assistant, kogCommand, ledgerWatch, type Brain } from "@midna/agent";
+import { Assistant, kakaoSearch, kogCommand, ledgerWatch, suggestionTask, type Brain } from "@midna/agent";
 import { MAX_ATTACHMENT_BYTES, OPS, UNSENT_ATTACHMENT_TTL_MS, type BridgeSetupResult, type Op } from "@midna/protocol";
 import { Bridges } from "./bridges.ts";
 import { PermissionDesk } from "./permissions.ts";
@@ -194,6 +194,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const bridges = new Bridges({ MIDNA_URL: base });
   const found = opts.vault !== undefined ? (opts.vault ?? { missing: "there's no vault here" }) : vaultSettings(home, config.vault);
   const vault = "missing" in found ? null : new Vault(found);
+  const kakaoKey = process.env.MIDNA_KAKAO_KEY || config.places?.kakaoKey;
   const app = createApp({
     push,
     imsg,
@@ -205,6 +206,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     workspace: p.workspace,
     mcpToken,
     ledger,
+    ...(kakaoKey ? { nearby: kakaoSearch(kakaoKey) } : {}),
     https: opts.https !== undefined ? async () => opts.https ?? null : tailnetHttps(port),
     vault: vault ?? ("missing" in found ? found.missing : "there's no vault here"),
     reloadBridges: () => bridges.sync(loadConfig(home).bridges),
@@ -275,8 +277,19 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   const tz = () => store.settings().timezone;
   let swept = 0;
+  let looked = 0;
   const tick = () => {
     store.outbox.release();
+    // Each minute: an occasion to suggest something from where the user is (an errand nearby, time to leave) wakes midna, which decides.
+    if (Date.now() - looked > 60_000) {
+      looked = Date.now();
+      const c = store.suggestions.candidates(looked)[0];
+      if (c) {
+        store.suggestions.record({ kind: c.kind, ref: c.ref, state: "woke" }, looked);
+        store.schedule.add({ reason: suggestionTask(c), kind: "followup", createdBy: "location", tz: tz() }, looked);
+        console.log(`[midna] suggestions: woke midna for ${c.ref}`);
+      }
+    }
     // Hourly: uploads nobody sent, files staged by turns that never replied, and old events.
     if (Date.now() - swept > 60 * 60_000) {
       swept = Date.now();

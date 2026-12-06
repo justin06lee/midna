@@ -1,4 +1,4 @@
-import { metresBetween, type LocationState } from "@midna/protocol";
+import { metresBetween, type LocationState, type Place } from "@midna/protocol";
 import { confidence, type Fact } from "./memory.ts";
 import type { Goal } from "./planning.ts";
 import type { Store } from "./store.ts";
@@ -102,7 +102,7 @@ const metres = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).t
  * nearest one and how far, and always how old the fix is. location_now has
  * the rest.
  */
-export function whereLine(s: LocationState, now: number, tz: string): string {
+export function whereLine(s: LocationState, now: number, tz: string, places: Place[] = s.places): string {
   const l = s.latest;
   if (!l) return "location: no fix from the phone yet";
   const age = ago(now - l.at);
@@ -111,7 +111,7 @@ export function whereLine(s: LocationState, now: number, tz: string): string {
     : l.source === "leave" && l.place_name
       ? `just left ${l.place_name}`
       : (() => {
-          const nearest = s.places.map((x) => ({ x, d: metresBetween(x, l) })).sort((a, b) => a.d - b.d)[0];
+          const nearest = places.map((x) => ({ x, d: metresBetween(x, l) })).sort((a, b) => a.d - b.d)[0];
           return nearest ? `not at a saved place, ${metres(nearest.d)} from ${nearest.x.name}` : "not at a saved place";
         })();
   if (now - l.at > STALE_FIX_MS) return `location: stale, last fix ${age} (${where.replace(/^at /, "was at ")})`;
@@ -128,7 +128,7 @@ export function renderNow(store: Store, now = Date.now()): string {
   return (
     `## Now\n${fmt(now, s.timezone)} (${s.timezone}) · mode: ${s.mode} · model: ${s.model}` +
     (s.quietHours ? ` · quiet hours ${s.quietHours.start}–${s.quietHours.end}` : "") +
-    `\n${whereLine(store.location.state(), now, s.timezone)}`
+    `\n${whereLine(store.location.state(), now, s.timezone, store.location.allPlaces())}`
   );
 }
 

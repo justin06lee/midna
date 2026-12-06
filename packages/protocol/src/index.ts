@@ -18,7 +18,7 @@ import { LEDGER_TIMEOUT_MS, type Ledger } from "./ledger.ts";
 import type { FocusLiftAsk, FocusReport, FocusRules, FocusRulesPatch, FocusState } from "./focus.ts";
 import type { Alarm, AlarmReport, AlarmSet, AlarmsState } from "./alarms.ts";
 import type { AskedPermission, PermissionAsk } from "./permissions.ts";
-import type { LocationReceipt, LocationReport, LocationState, LocationToken, Place, PlacePatch, PlaceSave } from "./location.ts";
+import type { LocationHistory, LocationReceipt, LocationReport, LocationState, LocationToken, Place, PlacePatch, PlaceSave, SuggestionMutes, SuggestionsState } from "./location.ts";
 import type { AnswerApproval, Approval, DeviceCommandRecord, HandsDevice, HandsHello, HandsResult, HandsStateUpdate, HandsWelcome } from "./hands.ts";
 
 export const DEFAULT_PORT = 7717;
@@ -822,8 +822,24 @@ export class MidnaClient {
   locationToken(): Promise<LocationToken> {
     return this.call("POST", "/v1/location/token");
   }
+  /** The places the phone watches, each radius its geofence. */
   places(): Promise<Place[]> {
     return this.call("GET", "/v1/places");
+  }
+  /** Every saved place, bookmarks too, as saved: the map. After 0.13.18. */
+  allPlaces(signal?: AbortSignal): Promise<Place[]> {
+    return this.call("GET", "/v1/places?all=1", undefined, signal);
+  }
+  /** The phone's fixes from `from` to `to` (ms), oldest first: the map's trail. After 0.13.18. */
+  locationHistory(from: number, to: number, signal?: AbortSignal): Promise<LocationHistory> {
+    return this.call("GET", `/v1/location/history?from=${from}&to=${to}`, undefined, signal);
+  }
+  /** The kinds of suggestions midna makes from where the user is, which are muted, and the latest. After 0.13.18. */
+  suggestions(signal?: AbortSignal): Promise<SuggestionsState> {
+    return this.call("GET", "/v1/suggestions", undefined, signal);
+  }
+  setSuggestionMutes(muted: SuggestionMutes["muted"]): Promise<SuggestionsState> {
+    return this.call("PUT", "/v1/suggestions", { muted });
   }
   /** A new place; one already so named (any case) moves instead. */
   savePlace(place: PlaceSave): Promise<Place> {
@@ -832,7 +848,7 @@ export class MidnaClient {
   editPlace(id: number, patch: PlacePatch): Promise<Place> {
     return this.call("PATCH", `/v1/places/${id}`, patch);
   }
-  /** The phone stops watching it. The fixes taken there keep its name. */
+  /** The phone stops watching it and the map drops it. The fixes taken there keep its name. */
   deletePlace(id: number): Promise<{ ok: true }> {
     return this.call("DELETE", `/v1/places/${id}`);
   }

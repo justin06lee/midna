@@ -4,7 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
 import { arch, hostname, platform } from "node:os";
 import { HOUR, MAIN, DAY, fmt, type Device, type DreamRecord, type Store } from "@midna/core";
-import { QUEUE_PREFIX, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
+import { QUEUE_PREFIX, type NearbySearch, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
 import {
   Account,
   AlarmReport,
@@ -17,6 +17,8 @@ import {
   HandsResult,
   HandsStateUpdate,
   LocationReport,
+  SuggestionMutes,
+  type LocationHistory,
   MAX_ATTACHMENT_BYTES,
   MAX_EVENT_DATA_BYTES,
   PairRequest,
@@ -86,6 +88,8 @@ export interface ServerDeps {
   vault?: Vault | string;
   /** midna's HTTPS address on the tailnet (`tailscale serve`), which /healthz advertises. */
   https?: () => Promise<string | null>;
+  /** Place search around a point (Kakao's Local API), when config.json has its key. */
+  nearby?: NearbySearch;
 }
 
 type Env = { Variables: { device: Device } };
@@ -147,7 +151,7 @@ export function createApp(deps: ServerDeps): Hono<Env> {
   // The desktop app's web view calls from its own origin. Auth is a bearer
   // token, never a cookie, so allowing any origin hands nothing to a page
   // that doesn't already hold a token.
-  const crossOrigin = cors({ origin: (o) => o || "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PATCH", "DELETE"], maxAge: 600 });
+  const crossOrigin = cors({ origin: (o) => o || "*", allowHeaders: ["authorization", "content-type"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"], maxAge: 600 });
   app.use("/healthz", crossOrigin);
   app.use("/v1/*", crossOrigin);
 
@@ -184,7 +188,7 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     // The dream's model reads only: its answer comes back as text, applied under core's guards.
     const limit = assistant.toolsFor(episodeId);
     const only = limit ? { only: limit } : {};
-    return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, ...only, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
+    return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, ...only, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), ...(deps.nearby ? { nearby: deps.nearby } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
   });
 
   // ── everything else needs a paired device ────────────────────────────
@@ -627,10 +631,34 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     if (!report.success) return c.json({ error: report.error.issues[0]?.message ?? "fixes are needed" }, 400);
     // Kept under the phone's own pairing, whichever of its tokens sent them, so a retry with the other is still the same fix.
     const kept = store.location.report(store.devices.owner(d.id), report.data.fixes);
-    return c.json({ kept, places: store.location.places() } satisfies LocationReceipt);
+    // The watched places at their geofence size, which is what every version of the phone watches.
+    return c.json({ kept, places: store.location.fenced() } satisfies LocationReceipt);
   });
 
   app.get("/v1/location", (c) => locationViewer(c) ?? c.json(store.location.state()));
+
+  /** The fixes in a span (default: the last 24 hours), for the map's trail. */
+  app.get("/v1/location/history", (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const to = Number(c.req.query("to")) || Date.now();
+    const from = Number(c.req.query("from")) || to - DAY;
+    if (from > to) return c.json({ error: "from is after to" }, 400);
+    const limit = Math.min(5000, Math.max(1, Number(c.req.query("limit")) || 2000));
+    return c.json({ from, to, total: store.location.count(from, to), points: store.location.history(from, to, limit) } satisfies LocationHistory);
+  });
+
+  // ── suggestions midna makes from where the user is: each kind can be muted ──
+  app.get("/v1/suggestions", (c) => locationViewer(c) ?? c.json(store.suggestions.view()));
+  app.put("/v1/suggestions", async (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const m = SuggestionMutes.safeParse(await c.req.json().catch(() => null));
+    if (!m.success) return c.json({ error: m.error.issues[0]?.message ?? "muted: a list of kinds" }, 400);
+    const muted = store.suggestions.setMuted(m.data.muted);
+    console.log(`[midna] suggestions: ${c.get("device").name} muted ${muted.length ? muted.join(", ") : "none"}`);
+    return c.json(store.suggestions.view());
+  });
 
   // ── Screen Time: midna holds the rules, the phone carries them out and says how the day went ──
   /** New rules go to the phones at once, in a silent push; a phone also fetches them when it opens. */
@@ -720,7 +748,8 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     return c.json({ deviceId: made.device.id, token: made.token } satisfies LocationToken);
   });
 
-  app.get("/v1/places", (c) => locationViewer(c) ?? c.json(store.location.places()));
+  // Every place, bookmarks too, with ?all=1 (the map); without it, the watched ones at their geofence size, as apps before the map expect.
+  app.get("/v1/places", (c) => locationViewer(c) ?? c.json(c.req.query("all") ? store.location.allPlaces() : store.location.fenced()));
 
   app.post("/v1/places", async (c) => {
     const refused = locationViewer(c);

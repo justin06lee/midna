@@ -33,16 +33,49 @@ Migration 14 (sources `precise` and `requested`: migration 16): `location_points
 
 ## Places
 
-- Home, the office, the gym, the masjid: the app suggests these, saved where the phone is when Justin taps "Save here".
-- Each has a size, 100 to 2,000 m across (150 m by default; iOS is unreliable under 100 m).
-- At most 19: iOS watches 20 regions for one app, and the phone keeps one for resuming the precise updates.
+Two kinds (the map, 0.13.19):
+
+- **Watched** places are where Justin goes often: home, the office, the gym, the masjid. The phone watches each as a geofence and says when he arrives or leaves. At most 19: iOS watches 20 regions for one app, and the phone keeps one for resuming the precise updates.
+- **Bookmarks** (`watched` false) are pins: the PC bang midna found for him, a shop with an errand, a masjid in another city. No limit. The phone doesn't watch them, but midna judges "at" against them too, and the map shows them.
+
+Every place has a radius: how near counts as being there. Keep it to the building, so the place next door isn't taken for it. A new place gets its category's (`CATEGORY_RADIUS`: PC bang and café 30 m, gym 50, home 60, park 250…), else 150. Bookmarks go down to 15 m. The phone's geofence for a watched place is never under 100 m (`fence()`): iOS is unreliable below that. So a 30 m PC bang can be watched; it's fenced at 100 m and "at" means 30 m.
+
+Where places overlap, the smallest one around the fix is the one he's in. That's the fix for "at Gym" while he sat in the PC bang 450 m from home in 관평동: the gym's circle covered the PC bang, and nothing smaller did. Bookmark the PC bang (30 m), or shrink the gym to its building, and the fix lands right. An arrival is marked with the place its fix is in, else the place whose geofence it crossed.
+
+A place also carries: `category`, `notes` (for midna's, why it saved it), `added_by` (`user` or `midna`), `hours` as written, `address`, `ext_ref` (where a search found it, `kakao:<id>`), and `remind`, an errand to mention when he's near it.
+
+- The app suggests home, the office, the gym and the masjid, saved where the phone is when Justin taps "Save here".
 - A name is one place, in any case: saving "home" again moves Home.
-- Where places overlap, the smallest one around the fix is the one he's in.
-- The phone learns of a change midna made the next time it reports (every report's answer carries the places) or the app is opened.
+- The phone learns of a change midna made the next time it reports (every report's answer carries the watched places) or the app is opened.
+
+## Looking up what's around
+
+`places_nearby` asks Kakao's Local API (keyword or category search; `x` is longitude, `y` latitude; radius up to 20 km; 15 a page). It runs only in Korea. The free quota is 100,000 calls a day per search kind, for the first app a developer account turns the Kakao Map API on in.
+
+The key is a REST API key: developers.kakao.com → create an app → 플랫폼 키 → REST API 키, and 카카오맵 → 사용 설정 ON. Put it in config.json as `places.kakaoKey`, or set `MIDNA_KAKAO_KEY`, then restart. Without a key, the tool says how to get one.
+
+Only the search words and the point go to Kakao, for that call. Nothing else about Justin does, and no analytics. Outside Korea there's nothing yet; Apple Maps Server API is the likely next step.
+
+## Suggestions from where he is
+
+midna suggests through one tool, `suggest`, which holds the rules in code:
+
+- Kinds: `prayer`, `errand`, `leave_now`, `nearby`, `other`. Each can be muted in the app (Settings → Suggestions; `GET/PUT /v1/suggestions`).
+- It refuses a muted kind, anything in quiet hours, and anything during a confirmed calendar block (except `leave_now`, which is about the next block).
+- At most 3 a day, 2 h apart per kind, and 30 min apart overall (`SUGGESTION_LIMITS`).
+
+Waking midna costs a model turn, so a plain check decides when to wake it. Each minute, the scheduler looks for an occasion (`Suggestions.candidates`):
+
+- **errand**: his latest fix (under 2 h old) is within 300 m of a place with a `remind`, or within that place's radius if larger. Once per place per 3 days.
+- **leave_now**: a confirmed block in the next 3 h whose location names a saved place more than 500 m from him. It's raised when it's nearly time to go: distance at 20 km/h, plus 10 min. Once per block and start time.
+
+An occasion is skipped while its kind would be refused. Then midna gets a wakeup (`created_by` `location`), and it decides whether saying something helps. At most twice the daily limit of wakeups a day, 30 min apart. Every occasion and every suggestion is kept in `suggestions`.
+
+Prayer times aren't computed yet. `prayer` is there for midna's own wakeups; it can find the nearest masjid with `places_nearby`.
 
 ## In every prompt
 
-The state's Now section, which every turn's prompt ends with, has a line under the clock saying where Justin is, read from the latest fix midna keeps (no push to the phone): the place he's in and since when, else the nearest place and how far, and always how old the fix is. Past 6 hours it's called stale. There is no reverse geocoding, so a fix away from every saved place gets no area name. `location_now` has the rest (coordinates, map link, accuracy, `fresh`).
+The state's Now section, which every turn's prompt ends with, has a line under the clock saying where Justin is, read from the latest fix midna keeps (no push to the phone): the place he's in and since when, else the nearest place and how far, and always how old the fix is. Past 6 hours it's called stale. There is no reverse geocoding, so a fix away from every saved place gets no area name; the nearest place named may be a bookmark. `location_now` has the rest (coordinates, map link, accuracy, `fresh`).
 
 ```
 location: at Home since 14:02 · fix 6 min ago
@@ -58,7 +91,9 @@ Now is never diffed: the clock and the fix's age change every turn, so every pro
 
 - `location_now`: the latest fix, the saved place it's in and since when (or the nearest place and how far), how old the fix is, and a maps link. An old fix usually means he hasn't moved. `fresh: true` sends the silent push and waits up to 20 s for a fix that arrives after it (`receivedSince`); otherwise it gives the last fix with `fresh: false` and a note on why.
 - `location_history`: fixes between two times (default: the last 24 hours), oldest first, each with its place and why it was sent.
-- `places_list`, `place_save` (without coordinates, a new place goes where the phone is now: it asks, as `fresh` does, and falls back to the last fix; `here: true` moves one there; `from_fix` says how old the fix was), `place_delete`.
+- `places_list` (watched and bookmarks), `place_save` (a new one is a bookmark unless `watch: true`; category, notes, hours, address, ref, errand; without coordinates, a new place goes where the phone is now: it asks, as `fresh` does, and falls back to the last fix; `here: true` moves one there; `from_fix` says how old the fix was), `place_delete`.
+- `places_nearby`: what's around him, a saved place or a point (Kakao, Korea), each hit with distance, address, phone, a Kakao Map link and a ref to save it by.
+- `suggest`: the only way to send a location-based suggestion (above).
 
 These are midna's own MCP tools, so every brain behind yagami has them. Hermes (`midna model hermes`) doesn't.
 
@@ -69,6 +104,9 @@ These are midna's own MCP tools, so every brain behind yagami has them. Hermes (
 | `POST /v1/location` | the phone, or its location token | `{ fixes: [...] }` → `{ kept, places }` |
 | `GET /v1/location` | desktop, phone, CLI, host | the latest fix, the place it's in, since when, how many are kept, the places |
 | `POST /v1/location/token` | the phone | `{ deviceId, token }` |
-| `GET/POST /v1/places`, `PATCH/DELETE /v1/places/:id` | desktop, phone, CLI, host | |
+| `GET /v1/location/history?from=&to=&limit=` | desktop, phone, CLI, host | the fixes of a span, oldest first (the map's trail) |
+| `GET /v1/places` | desktop, phone, CLI, host | the watched places at their geofence size; `?all=1`: every place, as saved |
+| `POST /v1/places`, `PATCH/DELETE /v1/places/:id` | desktop, phone, CLI, host | a new place from the API is watched unless `watched: false` |
+| `GET/PUT /v1/suggestions` | desktop, phone, CLI, host | the kinds, which are muted, the limits, the latest; PUT `{ muted: [...] }` |
 
 Bridges (Hermes) get 403 on every one of them.

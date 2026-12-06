@@ -133,7 +133,7 @@ describe("places", () => {
     const office = await phone.savePlace({ name: "Office", lat: 37.3861, lon: -122.0839 });
     await expect(phone.editPlace(office.id, { name: "HOME" })).rejects.toMatchObject({ status: 400 });
     expect(await phone.editPlace(office.id, { name: "Work" })).toMatchObject({ id: office.id, name: "Work" });
-    await expect(phone.savePlace({ name: "Tiny", ...HOME, radius: 20 })).rejects.toMatchObject({ status: 400 });
+    await expect(phone.savePlace({ name: "Tiny", ...HOME, radius: 10 })).rejects.toMatchObject({ status: 400 });
     expect(await phone.deletePlace(office.id)).toEqual({ ok: true });
     await expect(phone.deletePlace(office.id)).rejects.toMatchObject({ status: 404 });
     await expect(phone.editPlace(office.id, { name: "Back" })).rejects.toMatchObject({ status: 404 });
@@ -145,10 +145,11 @@ describe("places", () => {
   test("midna's tools save a place where the phone last was, move one there, and delete one", async () => {
     // The phone was last at home (above): "this is my gym" while standing at the gym needs a fix there first.
     await phone.reportLocation({ fixes: [fix(GYM, Date.now() - 15 * MIN)] });
-    const gym = await tool("place_save", { name: "Gym" });
+    const gym = await tool("place_save", { name: "Gym", watch: true });
     expect(gym.error).toBe(false);
-    expect(gym.json).toMatchObject({ name: "Gym", at: `${GYM.lat.toFixed(5)},${GYM.lon.toFixed(5)}`, radius_m: 150 });
-    expect((await tool("place_save", { name: "Masjid", lat: 37.35, lon: -122.0, radius_m: 300 })).json).toMatchObject({ name: "Masjid", radius_m: 300 });
+    expect(gym.json).toMatchObject({ name: "Gym", at: `${GYM.lat.toFixed(5)},${GYM.lon.toFixed(5)}`, radius_m: 150, watched: true, saved_by: "midna" });
+    // midna's own places are bookmarks unless it asks the phone to watch them.
+    expect((await tool("place_save", { name: "Masjid", lat: 37.35, lon: -122.0, radius_m: 300 })).json).toMatchObject({ name: "Masjid", radius_m: 300, watched: false });
     expect((await tool("place_save", { name: "Masjid", lat: 37.35 })).error).toBe(true);
     // A saved place without coordinates keeps its own; here=true moves it to the phone.
     expect((await tool("place_save", { name: "masjid", radius_m: 250 })).json).toMatchObject({ at: "37.35000,-122.00000", radius_m: 250 });
@@ -222,5 +223,55 @@ describe("where the user is", () => {
     await phone.deletePlace(home.id);
     const points = (await tool("location_history")).json.points;
     expect(points.find((p: { why: string }) => p.why === "left Home").place).toBe("Home");
+  });
+});
+
+describe("the map", () => {
+  test("the app sees every place with ?all=1, bookmarks too; the phone is given only watched ones", async () => {
+    const pin = await phone.savePlace({ name: "Kiosk", lat: 37.3, lon: -122.0, radius: 20, watched: false, category: "shop", notes: "cheap coffee" });
+    expect(pin).toMatchObject({ watched: false, added_by: "user", radius: 20, category: "shop", notes: "cheap coffee" });
+    expect((await phone.allPlaces()).map((p) => p.name)).toContain("Kiosk");
+    expect((await phone.places()).map((p) => p.name)).not.toContain("Kiosk");
+    const receipt = await phone.reportLocation({ fixes: [fix({ lat: 37.3, lon: -122.0 }, Date.now() - MIN)] });
+    expect(receipt.places.map((p) => p.name)).not.toContain("Kiosk");
+    // Standing at the bookmark, that's where midna says he is.
+    expect((await phone.location()).place?.name).toBe("Kiosk");
+    expect((await tool("location_now")).json.place).toBe("Kiosk");
+    // Watching it from the map: the phone watches it at no less than 100 m.
+    await phone.editPlace(pin.id, { watched: true });
+    expect((await phone.places()).find((p) => p.name === "Kiosk")!.radius).toBe(100);
+    expect((await phone.allPlaces()).find((p) => p.name === "Kiosk")!.radius).toBe(20);
+    await phone.deletePlace(pin.id);
+  });
+
+  test("the trail: the fixes of a span, oldest first", async () => {
+    const to = Date.now();
+    const h = await phone.locationHistory(to - 6 * 60 * MIN, to);
+    expect(h.total).toBe(h.points.length);
+    expect(h.points.map((p) => p.at)).toEqual([...h.points.map((p) => p.at)].sort((a, b) => a - b));
+    expect(h.points.every((p) => p.at >= to - 6 * 60 * MIN)).toBe(true);
+  });
+
+  test("suggestion kinds are muted from the app, and suggest keeps to the mutes and the limits", async () => {
+    const view = await phone.suggestions();
+    expect(view.kinds.map((k) => k.kind)).toEqual(["prayer", "errand", "leave_now", "nearby", "other"]);
+    expect((await phone.setSuggestionMutes(["nearby"])).kinds.find((k) => k.kind === "nearby")!.muted).toBe(true);
+    expect((await tool("suggest", { kind: "nearby", text: "a café near you" })).text).toMatch(/^not sent: the user muted nearby/);
+    expect((await tool("suggest", { kind: "errand", text: "Daiso's 200 m away: the HDMI cable?" })).text).toBe("sent");
+    expect((await tool("suggest", { kind: "other", text: "again" })).text).toMatch(/^not sent: .*30 min apart/);
+    expect((await phone.suggestions()).recent.map((r) => r.text)).toEqual(["Daiso's 200 m away: the HDMI cable?"]);
+    await phone.setSuggestionMutes([]);
+    // A bridge can't see or set them.
+    const bridge = await pair("hermes", "bridge");
+    await expect(bridge.client.suggestions()).rejects.toMatchObject({ status: 403 });
+  });
+
+  test("midna saves a bookmark with its kind, notes and an errand; place search says how to set it up without a key", async () => {
+    const saved = (await tool("place_save", { name: "다이소 관평점", lat: 36.4262, lon: 127.3926, category: "shop", notes: "he needs cables", errand: "HDMI cable", ref: "kakao:1" })).json;
+    expect(saved).toMatchObject({ watched: false, category: "shop", radius_m: 40, notes: "he needs cables", errand: "HDMI cable", ref: "kakao:1", saved_by: "midna" });
+    expect((await tool("places_list", { watched: false })).json.map((p: { name: string }) => p.name)).toContain("다이소 관평점");
+    expect((await tool("places_nearby", { query: "PC방", near: "36.4258,127.3921" })).text).toMatch(/Kakao REST API key/);
+    expect((await tool("places_nearby", { query: "cafe", near: "37.33,-122.03" })).text).toMatch(/Korea only/);
+    await tool("place_delete", { id: saved.id });
   });
 });
