@@ -12,23 +12,25 @@ import { useMidna } from "../useMidna";
 import { Approvals } from "./Approvals";
 import { Chat } from "./Chat";
 import { useModels } from "./Models";
+import { MapScreen } from "./Map";
 import { Money } from "./Money";
 import { Settings } from "./Settings";
 import { Today } from "./Today";
 import { preview } from "../preview";
 import { Vault } from "./Vault";
 
-type Tab = "chat" | "today" | "money" | "vault";
+type Tab = "chat" | "today" | "map" | "money" | "vault";
 type Sheet = "approvals" | "settings" | null;
 
 /** What a preview launch asks to see (-midnaTab today; preview.ts): a tab, or one of the two sheets. */
 const asked = ((t) => (preview && typeof t === "string" ? t : ""))(Platform.OS === "ios" ? (RNSettings.get("midnaTab") as unknown) : null);
-const firstTab: Tab = asked === "today" || asked === "money" || asked === "vault" ? asked : "chat";
+const firstTab: Tab = asked === "today" || asked === "map" || asked === "money" || asked === "vault" ? asked : "chat";
 const firstSheet: Sheet = asked === "approvals" || asked === "settings" ? asked : null;
 
 const TABS: Record<Tab, { name: string; icon: Extract<SymbolViewProps["name"], string> }> = {
   chat: { name: "Chat", icon: "bubble.left.fill" },
   today: { name: "Today", icon: "calendar" },
+  map: { name: "Map", icon: "map.fill" },
   money: { name: "Money", icon: "banknote.fill" },
   vault: { name: "Vault", icon: "key.fill" },
 };
@@ -42,7 +44,7 @@ const barBottom = (inset: number) => Math.max(inset - 13, 8);
 const clear = (hex: string) => `rgba(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)}, 0)`;
 
 /**
- * Paired. The system's own tab bar (Chat, Today, Money, Vault: Liquid Glass
+ * Paired. The system's own tab bar (Chat, Today, Map, Money, Vault: Liquid Glass
  * on iOS 26, floating over the foot of the screen; Money only where midna's
  * host keeps a ledger), and over the top a clear
  * bar with midna's name between two glass buttons (what waits for a yes,
@@ -106,6 +108,8 @@ export function Main({ connection, onPairAgain, onUnpaired }: { connection: Phon
               <Chat midna={midna} connection={connection} head={head} foot={foot} models={models} onOpenApprovals={() => setSheet("approvals")} />
             ) : route.key === "today" ? (
               <Today midna={midna} head={head} foot={foot} />
+            ) : route.key === "map" ? (
+              <MapScreen midna={midna} head={head} foot={foot} />
             ) : route.key === "money" ? (
               <Money midna={midna} head={head} foot={foot} />
             ) : (

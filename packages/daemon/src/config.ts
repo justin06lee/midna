@@ -44,6 +44,8 @@ export interface DaemonConfig {
   vault?: VaultConfig;
   /** iMessage delivery through a Mac signed into Messages (docs/imsg.md); off without it. */
   imsg?: ImsgConfig;
+  /** Looking up what's around the user (docs/location.md): Kakao's Local API REST key, for Korea. MIDNA_KAKAO_KEY overrides it. */
+  places?: { kakaoKey?: string };
 }
 
 const DEFAULTS: DaemonConfig = { host: "127.0.0.1", port: DEFAULT_PORT, listen: [], bridges: {} };

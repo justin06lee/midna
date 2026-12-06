@@ -10,6 +10,7 @@ import { Jobs } from "./jobs.ts";
 import { Alarms } from "./alarms.ts";
 import { Focus } from "./focus.ts";
 import { Location } from "./location.ts";
+import { Suggestions } from "./suggestions.ts";
 import { Permissions } from "./permissions.ts";
 import { Log, MAIN } from "./log.ts";
 import { Memory } from "./memory.ts";
@@ -76,6 +77,7 @@ export class Store {
   readonly push: Push;
   readonly imsg: Imsg;
   readonly location: Location;
+  readonly suggestions: Suggestions;
   readonly alarms: Alarms;
   readonly focus: Focus;
   readonly permissions: Permissions;
@@ -96,6 +98,7 @@ export class Store {
     this.push = new Push(db);
     this.imsg = new Imsg(db);
     this.location = new Location(db);
+    this.suggestions = new Suggestions(db, { location: this.location, planning: this.planning, settings: () => this.settings() });
     this.alarms = new Alarms(db);
     this.focus = new Focus(db);
     this.permissions = new Permissions(db);

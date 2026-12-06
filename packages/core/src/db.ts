@@ -626,6 +626,31 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX friction_found ON friction(found_at);
   `,
+  // The map (docs/location.md): a place gets its kind, notes, who saved it,
+  // hours, address, where a search found it, an errand to mention near it,
+  // and whether the phone watches it (bookmarks don't count toward iOS's
+  // 20). The suggestions midna made from where the user was, and the
+  // occasions it was woken for, so the limits hold and nothing repeats.
+  `
+  ALTER TABLE places ADD COLUMN category TEXT;
+  ALTER TABLE places ADD COLUMN notes TEXT;
+  ALTER TABLE places ADD COLUMN added_by TEXT NOT NULL DEFAULT 'user';
+  ALTER TABLE places ADD COLUMN hours TEXT;
+  ALTER TABLE places ADD COLUMN address TEXT;
+  ALTER TABLE places ADD COLUMN ext_ref TEXT;
+  ALTER TABLE places ADD COLUMN remind TEXT;
+  ALTER TABLE places ADD COLUMN watched INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE suggestions (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ref TEXT,
+    text TEXT,
+    at INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('woke','sent')),
+    outbox_id INTEGER
+  );
+  CREATE INDEX suggestions_at ON suggestions(at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

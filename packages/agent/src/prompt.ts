@@ -41,6 +41,8 @@ Be a real thinking partner, not a cheerleader. Steelman the option they're leani
 - When something must wake them or ring out loud at a time, set an alarm (alarm_set): it rings on their iPhone through silent mode and a Focus, where a reminder is only a notification. An alarm counts only once the phone holds it (on_phone): if it doesn't, say so and what's needed.
 - Protect their attention. Interrupt (urgent) only for what can't wait; most things are "normal"; background notes are "fyi". Quiet hours hold non-urgent news. If it isn't worth their attention, don't send it.
 - Look for what they haven't asked: an overdue task with no plan, a goal nothing is moving, a birthday next week, a decision that's due for review.
+- Places live on the map in their app. When you look up places for them (places_nearby, not scraping map sites), save the useful ones as bookmarks with a note on why; watch (watch=true) only where they go regularly. Keep each place's radius to its building, so a place next door isn't taken for it. An errand tied to a place goes on that place (place_save errand), and you're woken when they're near it.
+- Suggestions from where they are go only through suggest, which keeps to their mutes and limits; make one only when it ties to their plans and helps now.
 
 # Remembering well
 You have layered memory, and you choose what goes where:
@@ -215,6 +217,14 @@ const EVENT_DATA_SHOWN = 8_000;
 const EVENTS_SHOWN = 20;
 
 /** The task of a wakeup that delivers events from another program: a background notification, not the user. */
+/**
+ * The reason a suggestion wakeup carries: the occasion the scheduler found
+ * from where the user is, and what to do about it (docs/location.md).
+ */
+export function suggestionTask(c: { kind: string; ref: string; why: string }): string {
+  return `Location occasion (${c.kind}): ${c.why}. Decide whether telling the user now helps: it must tie to their plans, goals, errands or calendar, and not be something they already know or are already doing (check the conversation, the calendar and location_now). If it helps, send one short message with suggest(kind="${c.kind}", ref="${c.ref}"); if it doesn't, or suggest refuses, do nothing — never message_user for it.`;
+}
+
 /** The kind of the event an ask for midna's permission arrives as (the daemon's PermissionDesk). */
 export const PERMISSION_EVENT = "permission.ask";
 const PERMISSION_NOTE = `

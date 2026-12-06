@@ -2,7 +2,7 @@
  * A screenshot of the iPhone app in the simulator, against a throwaway midna
  * with a day planned in it (scripts/preview.ts at the repo's root):
  *
- *   bun scripts/sim-shot.ts [--build [--clean]] [--tab today|money|vault] [--tomorrow approved] [--dark] [out.png]
+ *   bun scripts/sim-shot.ts [--build [--clean]] [--tab today|map|money|vault] [--place <name>] [--tomorrow approved] [--dark] [out.png]
  *
  * --build makes a Release build for the simulator first (prebuild, pods,
  * xcodebuild; Screen Time left out as in TestFlight builds), into
@@ -22,7 +22,7 @@ const repo = join(mobile, "..", "..");
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(`--${name}`);
 const value = (name: string) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : undefined);
-const out = resolve(args.find((a, i) => !a.startsWith("--") && !["--tab", "--tomorrow"].includes(args[i - 1] ?? "")) ?? join(repo, "docs", "timetable.png"));
+const out = resolve(args.find((a, i) => !a.startsWith("--") && !["--tab", "--tomorrow", "--place"].includes(args[i - 1] ?? "")) ?? join(repo, "docs", "timetable.png"));
 const tab = value("tab") ?? "today";
 const DEVICE = "midna preview iPhone";
 const APP_ID = "sh.midna.mobile";
@@ -117,7 +117,7 @@ try {
   Bun.spawnSync(["xcrun", "simctl", "terminate", udid, APP_ID]);
   run(["xcrun", "simctl", "install", udid, products]);
   const connection = btoa(readFileSync(join(home, "connection.json"), "utf8"));
-  run(["xcrun", "simctl", "launch", udid, APP_ID, "-midnaPreview", connection, "-midnaTab", tab], { env: { SIMCTL_CHILD_TZ: zone } });
+  run(["xcrun", "simctl", "launch", udid, APP_ID, "-midnaPreview", connection, "-midnaTab", tab, ...(value("place") ? ["-midnaPlace", value("place")!] : [])], { env: { SIMCTL_CHILD_TZ: zone } });
   await Bun.sleep(9000);
 
   say("[4/4] photographing it");

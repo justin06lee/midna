@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DREAM_REASON, FACT_KINDS, HORIZONS, MAIN, ageOf, confidence, fmt, nextRing, parseWhen, type Job, type PermissionRecord, type ScoredFact, type Store } from "@midna/core";
-import { ALARM_LABEL_MAX, MAX_ATTACHMENTS_PER_MESSAGE, PLACE_RADIUS_DEFAULT, PLACE_RADIUS_MAX, PLACE_RADIUS_MIN, metresBetween, onPhone, type Alarm, type Attachment, type LocationPoint, type Op, type Place } from "@midna/protocol";
+import { ALARM_LABEL_MAX, CATEGORY_RADIUS, MAX_ATTACHMENTS_PER_MESSAGE, PLACE_CATEGORIES, PLACE_FENCE_MIN, PLACE_RADIUS_MAX, PLACE_RADIUS_MIN, SUGGESTION_KINDS, SUGGESTION_LIMITS, metresBetween, onPhone, type Alarm, type Attachment, type LocationPoint, type Op, type Place } from "@midna/protocol";
+import { KAKAO_CATEGORIES, inKorea, type KakaoCategory, type NearbySearch } from "./nearby.ts";
 import { attach, liftLocalImages, workspaceCopy, type FileRef } from "./attachments.ts";
 import type { HandsHandle, HandsOutcome, HandsRequest } from "./hands.ts";
 import { took } from "./prompt.ts";
@@ -35,6 +36,8 @@ export interface ToolContext {
   syncFocus?: () => Promise<{ sent: number; errors: string[] }>;
   /** Give the phones the alarms now (a silent push). Without it, the phone gets them the next time the app is opened. */
   syncAlarms?: () => Promise<{ sent: number; errors: string[] }>;
+  /** Look up what's around a point (Kakao's Local API in Korea); without it, places_nearby says how to set it up. */
+  nearby?: NearbySearch;
   /** Serve only these tools (the nightly dream's read-only set); every tool when left out. */
   only?: ReadonlySet<string>;
 }
@@ -270,7 +273,12 @@ export function createToolServer(ctx: ToolContext): McpServer {
   const ago = (ms: number) => (ms < 48 * 3_600_000 ? `${took(ms)} ago` : `${Math.round(ms / 86_400_000)} days ago`);
   const metres = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`);
   const coords = (x: { lat: number; lon: number }) => `${x.lat.toFixed(5)},${x.lon.toFixed(5)}`;
-  const placeOut = (x: Place) => ({ id: x.id, name: x.name, at: coords(x), radius_m: Math.round(x.radius) });
+  const placeOut = (x: Place) => ({
+    id: x.id, name: x.name, at: coords(x), radius_m: Math.round(x.radius), watched: x.watched !== false,
+    ...(x.category ? { category: x.category } : {}), ...(x.notes ? { notes: x.notes } : {}), ...(x.remind ? { errand: x.remind } : {}),
+    ...(x.hours ? { hours: x.hours } : {}), ...(x.address ? { address: x.address } : {}), ...(x.ext_ref ? { ref: x.ext_ref } : {}),
+    saved_by: x.added_by ?? "user",
+  });
   const why = (x: Pick<LocationPoint, "source" | "place_name">) =>
     ({ arrive: `arrived at ${x.place_name ?? "a saved place"}`, leave: `left ${x.place_name ?? "a saved place"}`, app: "app opened", requested: "midna asked", precise: "moving", significant: "moved" })[x.source];
   /**
@@ -304,7 +312,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
       if (!s.latest) return `No location yet: the user's phone hasn't reported one (location is off in the app, or it was never turned on).${asked?.note ? ` Asking it now: ${asked.note}.` : ""}`;
       const now = Date.now();
       const l = s.latest;
-      const nearest = s.place ? null : s.places.map((x) => ({ x, d: metresBetween(x, l) })).sort((a, b) => a.d - b.d)[0];
+      const nearest = s.place ? null : store.location.allPlaces().map((x) => ({ x, d: metresBetween(x, l) })).sort((a, b) => a.d - b.d)[0];
       return {
         place: s.place?.name ?? null,
         ...(s.place && s.since ? { there_since: t(s.since), there_for: took(now - s.since) } : {}),
@@ -334,11 +342,17 @@ export function createToolServer(ctx: ToolContext): McpServer {
     },
   );
 
-  tool("places_list", "The user's saved places (home, the office, …): the phone says when they arrive at or leave each one.", {}, () => store.location.places().map(placeOut));
+  tool(
+    "places_list",
+    `The user's saved places, with who saved each: the watched ones (home, the office, the gym: the phone says when they arrive or leave, at most 19) and bookmarks (pins on the map in the app, without limit). Each may carry a category, notes, opening hours, an address and an errand to mention when they're near.`,
+    { watched: z.boolean().optional().describe("Only watched places (true) or only bookmarks (false)") },
+    (a) => store.location.allPlaces().filter((x) => a.watched === undefined || (x.watched !== false) === a.watched).map(placeOut),
+  );
 
+  const category = z.enum(PLACE_CATEGORIES);
   tool(
     "place_save",
-    `Save a place the phone watches, or change one. A new place without lat/lon is saved where the user's phone is now — it asks the phone for a fix (up to ${FRESH_WAIT_MS / 1000} s), else uses the last one, and says how old it was — for "this is my gym"; here=true moves a saved one there. A name already saved (any case) changes that place; pass id to rename one. radius_m from ${PLACE_RADIUS_MIN} to ${PLACE_RADIUS_MAX} (default ${PLACE_RADIUS_DEFAULT}). The phone starts watching it the next time it reports or the app is opened.`,
+    `Save a place, or change one; it shows on the map in the user's app. A new place is a bookmark unless watch=true: watch only a place the user goes to regularly, where arriving or leaving matters (at most 19 are watched; the rest stay bookmarks). Save the places you look up for him or learn of as bookmarks, with notes saying why. A new place without lat/lon is saved where the user's phone is now — it asks the phone for a fix (up to ${FRESH_WAIT_MS / 1000} s), else uses the last one, and says how old it was — for "this is my gym"; here=true moves a saved one there. A name already saved (any case) changes that place; pass id to rename one. radius_m is how near counts as being there, ${PLACE_RADIUS_MIN}–${PLACE_RADIUS_MAX} m; a new place gets its category's (${Object.entries(CATEGORY_RADIUS).map(([k, v]) => `${k} ${v}`).join(", ")}). Keep it to the building: a radius over the place next door makes midna think he's here when he's there. The phone's geofence for a watched place is never under ${PLACE_FENCE_MIN} m. errand: something to do there; midna is woken to mention it when he's near (clear it with null once done). Pass null to clear a field.`,
     {
       id: id.optional(),
       name: z.string().min(1).max(80).optional(),
@@ -346,6 +360,13 @@ export function createToolServer(ctx: ToolContext): McpServer {
       lon: z.number().min(-180).max(180).optional(),
       radius_m: z.number().min(PLACE_RADIUS_MIN).max(PLACE_RADIUS_MAX).optional(),
       here: z.boolean().optional().describe("Put it where the phone is now"),
+      category: category.nullable().optional(),
+      notes: z.string().max(1000).nullable().optional().describe("Why it's saved, what it's for"),
+      hours: z.string().max(200).nullable().optional().describe('Opening hours as written, e.g. "Mon–Sat 10:00–22:00"'),
+      address: z.string().max(300).nullable().optional(),
+      ref: z.string().max(200).nullable().optional().describe("A places_nearby result's ref, when saving one"),
+      errand: z.string().max(300).nullable().optional().describe('Something to do there, e.g. "buy an HDMI cable"'),
+      watch: z.boolean().optional().describe("Have the phone watch it (arrive/leave). Default: a new place is a bookmark; a saved one keeps what it was"),
     },
     async (a) => {
       if ((a.lat === undefined) !== (a.lon === undefined)) throw new Error("give both lat and lon, or neither");
@@ -361,11 +382,81 @@ export function createToolServer(ctx: ToolContext): McpServer {
         where = { lat: l.lat, lon: l.lon };
         from = { from_fix: { at: t(l.at), age: ago(Date.now() - l.at), fresh: asked.point !== null, accuracy_m: l.accuracy == null ? null : Math.round(l.accuracy) } };
       }
-      return { ...placeOut(store.location.savePlace({ name: a.name, ...where, radius: a.radius_m }, a.id)), ...from };
+      const saved = store.location.savePlace(
+        {
+          name: a.name, ...where, radius: a.radius_m, category: a.category, notes: a.notes, hours: a.hours, address: a.address, ext_ref: a.ref, remind: a.errand,
+          watched: a.watch ?? (known ? undefined : false),
+        },
+        a.id, Date.now(), "midna",
+      );
+      return { ...placeOut(saved), ...from };
     },
   );
 
-  tool("place_delete", "Delete a saved place: the phone stops watching it. The fixes taken there keep its name.", { id }, ({ id }) => {
+  const kakaoCodes = Object.keys(KAKAO_CATEGORIES) as [KakaoCategory, ...KakaoCategory[]];
+  tool(
+    "places_nearby",
+    `Look up what's around the user (or around a saved place or a point): shops, PC bangs, masjids, cafés, pharmacies… In Korea through Kakao's place search; write the words as a Korean would search them ("PC방", "모스크", "다이소", "약국"). Nearest first by default. Each hit has its name, distance, address, phone, a Kakao Map link and a ref; save one for the user with place_save (lat, lon, address, ref, notes on why). Only the search words and the point go to Kakao. Categories: ${Object.entries(KAKAO_CATEGORIES).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
+    {
+      query: z.string().min(1).max(100).optional().describe("What to look for"),
+      category: z.enum(kakaoCodes).optional().describe("A Kakao category group, instead of or with words"),
+      near: z.string().optional().describe('A saved place\'s name, or "lat,lon"; default: the user\'s latest fix'),
+      radius_m: z.number().int().min(50).max(20_000).optional().describe("How far to look, default 1500"),
+      limit: z.number().int().min(1).max(15).optional().describe("Default 8"),
+      sort: z.enum(["distance", "accuracy"]).optional(),
+    },
+    async (a) => {
+      let point: { lat: number; lon: number } | null = null;
+      let around = "the user's latest fix";
+      if (a.near) {
+        const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(a.near);
+        const p = m ? null : store.location.named(a.near);
+        if (m) point = { lat: Number(m[1]), lon: Number(m[2]) };
+        else if (p) point = p;
+        else throw new Error(`no saved place called "${a.near}": give a saved place's name or "lat,lon"`);
+        around = m ? a.near : p!.name;
+      } else {
+        const l = store.location.latest();
+        if (!l) throw new Error('no location from the phone yet: pass near ("lat,lon" or a saved place)');
+        point = l;
+        around = `the user's fix from ${ago(Date.now() - l.at)}`;
+      }
+      if (!inKorea(point)) throw new Error("place search works in Korea only for now (Kakao); elsewhere, search the web");
+      if (!ctx.nearby) throw new Error("place search isn't set up on this midna: it needs a Kakao REST API key (developers.kakao.com → create an app → 플랫폼 키 → REST API 키, and switch on 카카오맵 under 사용 설정), saved in config.json as places.kakaoKey or the MIDNA_KAKAO_KEY environment variable, then a restart");
+      const hits = await ctx.nearby({ query: a.query, category: a.category, lat: point.lat, lon: point.lon, radius: a.radius_m ?? 1500, limit: a.limit ?? 8, sort: a.sort ?? "distance" }, ctx.signal);
+      const saved = store.location.allPlaces();
+      return {
+        around,
+        hits: hits.map((h) => {
+          const mine = saved.find((x) => (x.ext_ref && x.ext_ref === h.ref) || metresBetween(x, h) < 25);
+          return {
+            name: h.name, distance: h.distance_m == null ? null : metres(h.distance_m), at: coords(h), category: h.category, address: h.address, phone: h.phone, map: h.url, ref: h.ref,
+            ...(mine ? { saved_as: { id: mine.id, name: mine.name } } : {}),
+          };
+        }),
+      };
+    },
+  );
+
+  tool(
+    "suggest",
+    `Suggest something to the user because of where they are — the only way to send a location-based suggestion. It refuses, and says why, when the kind is muted in the app, in quiet hours, during a confirmed calendar block (except leave_now), past ${SUGGESTION_LIMITS.perDay} a day, within ${SUGGESTION_LIMITS.gapMinutes / 60} h of the same kind or ${SUGGESTION_LIMITS.anyGapMinutes} min of any. Suggest only what ties to the user's plans, goals, errands or calendar, and only when it helps now; one short message, no list. A refusal is final: don't send it another way. kind: ${SUGGESTION_KINDS.join(", ")}. ref: the occasion's ref when a wakeup gave one.`,
+    {
+      kind: z.enum(SUGGESTION_KINDS),
+      text: z.string().min(1).max(600),
+      ref: z.string().max(200).optional(),
+      priority: z.enum(["normal", "fyi"]).optional().describe("normal (default) buzzes; fyi is quiet"),
+    },
+    (a) => {
+      const no = store.suggestions.refusal(a.kind, Date.now());
+      if (no) return `not sent: ${no}`;
+      const item = store.say({ kind: "notification", text: a.text, priority: a.priority ?? "normal", conversationId: MAIN }, { client: "notification", seenByBrain: ctx.episodeKind === "chat" });
+      store.suggestions.record({ kind: a.kind, ref: a.ref ?? null, text: a.text, state: "sent", outboxId: item.id });
+      return "sent";
+    },
+  );
+
+  tool("place_delete", "Delete a saved place: the phone stops watching it and the map drops it. The fixes taken there keep its name. Only when the user asks, or for a bookmark of yours that's no use any more.", { id }, ({ id }) => {
     const x = store.location.place(id);
     if (!x || !store.location.deletePlace(id)) throw new Error(`no place ${id}`);
     return `deleted ${x.name}`;
