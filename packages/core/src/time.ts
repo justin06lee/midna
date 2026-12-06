@@ -50,6 +50,11 @@ export function fmtDate(ms: number, tz: string): string {
   return `${p.year}-${p.month}-${p.day} ${p.weekday}`;
 }
 
+/** The local day a moment falls on, "2026-12-07". */
+export function dayOf(ms: number, tz: string): string {
+  return fmtDate(ms, tz).slice(0, 10);
+}
+
 /** Minutes since local midnight. */
 export function localMinutes(ms: number, tz: string): number {
   const p = parts(ms, tz);

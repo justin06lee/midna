@@ -8,6 +8,7 @@
 export function plainText(md: string): string {
   const out: string[] = [];
   let fence: string | null = null;
+  let component = false;
   for (const line of md.replace(/\r\n?/g, "\n").split("\n")) {
     // Code keeps every line as written; only its fences go.
     if (fence !== null) {
@@ -15,9 +16,12 @@ export function plainText(md: string): string {
       else out.push(line);
       continue;
     }
-    const f = /^\s*(```+|~~~+)/.exec(line);
+    const f = /^\s*(```+|~~~+)\s*(\S*)/.exec(line);
     if (f) {
-      fence = f[1]!.slice(0, 3);
+      // A component (```midna:tasklist …) is read as its lines, a checklist as ☐/☑; only code is kept as written.
+      if (component) component = false;
+      else if (/^midna:/.test(f[2] ?? "")) component = true;
+      else fence = f[1]!.slice(0, 3);
       continue;
     }
     // A table's |---|:--:| line, and a rule, say nothing.

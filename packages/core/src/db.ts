@@ -651,6 +651,13 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX suggestions_at ON suggestions(at);
   `,
+  // The day's task list (docs/tasks.md): the day a task is on, and its place
+  // in that day's order.
+  `
+  ALTER TABLE tasks ADD COLUMN day TEXT;
+  ALTER TABLE tasks ADD COLUMN position INTEGER;
+  CREATE INDEX tasks_day ON tasks(day, position);
+  `,
 ];
 
 export function openDatabase(path: string): Database {
