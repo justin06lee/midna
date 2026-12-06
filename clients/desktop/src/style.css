@@ -267,3 +267,13 @@ button:focus-visible, a:focus-visible, [role="menuitemradio"]:focus-visible {
 .prose-midna th, .prose-midna td { padding: 0.45em 0.9em; vertical-align: top; max-width: 22em; }
 .prose-midna th { font-weight: 700; white-space: nowrap; }
 .prose-midna tbody td { border-top: 1px solid var(--line); }
+
+/* Checklists and the day's task list in a message (docs/tasks.md): round boxes, ticked in the accent; done items greyed and struck. */
+.prose-midna .md-tasklist { display: flex; flex-direction: column; gap: 8px; margin: 0.4em 0 0.7em; padding: 12px 14px; background: var(--sunken); border-radius: 12px; max-width: 32rem; }
+.prose-midna .md-tasklist-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--dim); }
+.prose-midna .md-checklist { display: flex; flex-direction: column; gap: 6px; margin: 0.3em 0 0.6em; }
+.prose-midna .md-check { display: flex; align-items: flex-start; gap: 10px; text-align: left; color: var(--ink); cursor: default; background: none; padding: 0; font: inherit; }
+.prose-midna .md-box { flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--dimmer); display: grid; place-items: center; color: var(--bg); transition: background-color 0.16s, box-shadow 0.16s, transform 0.16s; }
+.prose-midna .md-check.done .md-box { background: var(--accent); box-shadow: none; }
+.prose-midna .md-check:active .md-box { transform: scale(0.88); }
+.prose-midna .md-check.done .md-check-text { color: var(--dimmer); text-decoration: line-through; }

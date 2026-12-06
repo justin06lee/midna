@@ -19,9 +19,13 @@ export interface Item {
   n: number;
   text: string;
   indent: number;
+  /** A checklist item ("- [ ] …", "- [x] …"): whether it is ticked. */
+  checked?: boolean;
 }
 
-const FENCE = /^\s*(```+|~~~+)\s*([\w+#.-]*)\s*$/;
+/** A fence and its info string: a language, or a component and its argument ("midna:tasklist 2026-12-07"). */
+const FENCE = /^\s*(```+|~~~+)\s*([\w+#.:-]*(?:\s+[^`\s][^`]*?)?)\s*$/;
+const CHECK = /^\[([ xX])\]\s+/;
 const ITEM = /^(\s*)(?:([-*+•])|(\d{1,3})[.)])\s+(.*)$/;
 /** A table's second line: |---|:--:|--:| (the outer pipes optional). */
 const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -107,7 +111,11 @@ export function parse(src: string): Block[] {
       const last = out[out.length - 1];
       const list = last?.t === "list" ? last : { t: "list" as const, items: [] };
       if (list !== last) out.push(list);
-      list.items.push({ ordered: !it[2], n: Number(it[3] ?? 0), text: it[4]!, indent: Math.floor(it[1]!.replace(/\t/g, "  ").length / 2) });
+      const check = it[2] ? CHECK.exec(it[4]!) : null;
+      list.items.push({
+        ordered: !it[2], n: Number(it[3] ?? 0), text: check ? it[4]!.slice(check[0].length) : it[4]!, indent: Math.floor(it[1]!.replace(/\t/g, "  ").length / 2),
+        ...(check ? { checked: check[1] !== " " } : {}),
+      });
       continue;
     }
     // A wrapped continuation of the last list item.

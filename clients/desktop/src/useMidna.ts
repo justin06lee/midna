@@ -91,6 +91,7 @@ export function useMidna(connection: Connection) {
   const [thinking, setThinking] = useState<{ tool: string | null } | null>(null);
   const [olderExhausted, setOlderExhausted] = useState(false);
   const [changed, setChanged] = useState(0); // bumps when midna touched its records
+  const [tasksChanged, setTasksChanged] = useState(0);
   /** Device hands approvals, by the chat question that asks each one. */
   const [approvals, setApprovals] = useState<Map<number, Approval>>(new Map());
   const noteApproval = useCallback((a: Approval) => {
@@ -192,6 +193,9 @@ export function useMidna(connection: Connection) {
         setThinking({ tool: e.tool });
       } else if (e.type === "approval") {
         noteApproval(e.approval);
+      } else if (e.type === "tasks") {
+        // A day's task list changed: a list on screen fetches it again.
+        setTasksChanged((n) => n + 1);
       }
     }
     return () => abort.abort();
@@ -281,5 +285,5 @@ export function useMidna(connection: Connection) {
 
   const discardUpload = useCallback((id: string) => client.deleteAttachment(id), [client]);
 
-  return { client, status, setStatus, refreshStatus, lines, link, thinking, send, loadOlder, olderExhausted, changed, loadAttachment, upload, discardUpload, approvals, answerApproval };
+  return { client, tasksChanged, status, setStatus, refreshStatus, lines, link, thinking, send, loadOlder, olderExhausted, changed, loadAttachment, upload, discardUpload, approvals, answerApproval };
 }

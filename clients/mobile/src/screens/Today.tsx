@@ -5,6 +5,7 @@ import { bold, radius, type as face, useTheme, type Theme } from "../theme";
 import { clock, clockParts, midnight, span, timetable, type Day, type Gap, type Row } from "../timetable";
 import { GroupNote, GroupTitle, Problem } from "../ui";
 import type { Midna } from "../useMidna";
+import { DayTasks, localDay, useProgress } from "../tasks";
 
 /** How often the day is asked for again while the screen is up; a turn of midna's ending asks at once. */
 const REFETCH_MS = 5 * 60_000;
@@ -81,20 +82,33 @@ export function Today({ midna, head, foot }: { midna: Midna; head: number; foot:
   const now = useMinute();
   const { blocks, problem, loading, load } = useDay(midna);
   const table = blocks ? timetable(blocks, now) : null;
+  const today = localDay(now);
+  const progress = useProgress(midna.client, today, midna.tasksChanged);
+  // Dragging a task holds the page still.
+  const [dragging, setDragging] = useState(false);
 
   // Opened, the table shows the block on now (or the next) near the top, not the morning's.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const tableTop = useRef(0);
   const placed = useRef(false);
+  const listed = useRef<number | null>(null);
+  listed.current = progress.total;
   const onRowAt = useCallback((y: number) => {
-    if (placed.current) return;
+    // The day's list leads the page: with one, the page opens at its top.
+    if (placed.current || listed.current !== 0) return;
     placed.current = true;
     scroller.current?.scrollTo({ y: Math.max(0, tableTop.current + y - 220), animated: false });
   }, []);
 
   return (
-    <ScrollView ref={scroller} testID="today" contentContainerStyle={[s.body, { paddingTop: head + 8, paddingBottom: foot + 24 }]} refreshControl={<RefreshControl refreshing={loading && blocks !== null} onRefresh={() => void load()} />}>
-      <Text style={[s.date, { color: t.inkSoft }]}>{weekday(now)}</Text>
+    <ScrollView ref={scroller} testID="today" scrollEnabled={!dragging} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={[s.body, { paddingTop: head + 8, paddingBottom: foot + 24 }]} refreshControl={<RefreshControl refreshing={loading && blocks !== null} onRefresh={() => void load()} />}>
+      {/* The day, and how far its list is along; the list itself first, apart from the timed blocks. */}
+      <View style={s.dateRow}>
+        <Text style={[s.dateText, { color: t.inkSoft }]}>{weekday(now)}</Text>
+        {progress.label ? <Text testID="tasks-progress" style={[s.dateText, { color: t.inkSoft }]}>{progress.label}</Text> : null}
+      </View>
+      <DayTasks client={midna.client} changed={midna.tasksChanged} date={today} onDragging={setDragging} />
+      {table && (table.now || table.next || table.today.rows.length) ? <GroupTitle>Schedule</GroupTitle> : null}
       {table && (table.now || table.next) ? <NowNext table={table} now={now} t={t} /> : null}
       <Problem text={problem} />
       {table && table.today.rows.length + table.today.allDay.length > 0 ? (
@@ -215,6 +229,8 @@ function Free({ gap, t }: { gap: Gap; t: Theme }) {
 const s = StyleSheet.create({
   body: { paddingHorizontal: 16, paddingTop: 8, gap: 24 },
   date: { ...face(13, "medium"), marginHorizontal: 6, marginBottom: -16 },
+  dateRow: { flexDirection: "row", justifyContent: "space-between", marginHorizontal: 6, marginBottom: -16 },
+  dateText: face(13, "medium"),
   section: { gap: 24 },
   now: { borderRadius: radius.card, borderCurve: "continuous", paddingHorizontal: 16, paddingVertical: 15, gap: 3 },
   label: face(12, "medium"),

@@ -70,6 +70,12 @@ async function act(run: BrainRun, call: (name: string, args: Record<string, unkn
   }
   if (turn === 2) return REPLY;
   if (turn === 3) {
+    // The day's list, as midna sends one: tasks in its database, drawn live in the app; two already ticked.
+    const r = (await call("day_list", { add: ["Read Justice, chapter 4", "Gym, 18:00", "Reply to the caveira thread", "Pay the phone bill", "Plan tomorrow with midna"] })) as { content: Array<{ text: string }> };
+    const list = JSON.parse(r.content[0]!.text) as { tasks: Array<{ id: number }>; block: string };
+    for (const x of list.tasks.slice(1, 3)) await call("task_save", { id: x.id, status: "done" });
+    const sent = JSON.parse(((await call("day_list", {})) as { content: Array<{ text: string }> }).content[0]!.text) as { block: string };
+    await call("message_user", { text: `Here's today:\n\n${sent.block}` });
     await call("ask_user", { question: "Want me to hold Instagram and YouTube until the reading is done?", options: ["Yes, hold them", "Just tonight", "No"] });
     return "";
   }
