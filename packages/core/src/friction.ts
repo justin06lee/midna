@@ -56,6 +56,10 @@ export interface FrictionFinding {
   };
   /** An earlier friction entry this one repeats. */
   recurs?: number;
+  /** The user's own words, verbatim from one of the messages: kept as evidence for the fact the fix writes (and against the one it revises). */
+  quote?: string;
+  /** midna offered something and the user turned it down: what it tried, and what they went with instead. Kept as a turn-down, with the quote as what they said. */
+  declined?: { tried: string; instead?: string };
 }
 
 const CURSOR = "dream:messages";
@@ -149,6 +153,9 @@ export function parseFriction(raw: unknown): FrictionFinding[] {
     if (Number.isInteger(Number(fix.revise)) && Number(fix.revise) > 0) f.fix.revise = Number(fix.revise);
     if (typeof fix.factKind === "string") f.fix.factKind = fix.factKind;
     if (Number.isInteger(Number(r.recurs)) && Number(r.recurs) > 0) f.recurs = Number(r.recurs);
+    if (typeof r.quote === "string" && r.quote.trim()) f.quote = r.quote.trim().slice(0, 500);
+    const d = (r.declined && typeof r.declined === "object" ? r.declined : null) as Record<string, unknown> | null;
+    if (d && typeof d.tried === "string" && d.tried.trim()) f.declined = { tried: d.tried.trim().slice(0, 300), ...(typeof d.instead === "string" && d.instead.trim() ? { instead: d.instead.trim().slice(0, 300) } : {}) };
     out.push(f);
   }
   return out;
@@ -190,33 +197,58 @@ export function applyFriction(store: Store, findings: FrictionFinding[], read: n
     let applied = "nothing to do";
     let status: FrictionRecord["status"] = "noted";
     const kind = f.fix.kind;
+    // A quote counts only if the user really said it, in one of the messages named: the dream may not put words in their mouth.
+    const quote = f.quote && saidIn(store, f.messages, f.quote) ? f.quote : null;
+    let wrote: number | null = null;
+    let replaced: number | null = null;
     if ((kind === "memory" || kind === "playbook") && f.fix.content) {
       const evidence = `friction: ${clip(f.what, 160)}`;
       const target = f.fix.revise ? store.memory.get(f.fix.revise) : null;
       if (target && target.archived_at === null && target.pinned) {
         store.memory.setFlag(target.id, `friction: ${clip(f.what, 120)}; would revise to "${clip(f.fix.content, 200)}"`);
         applied = `flagged pinned #${target.id} for the user`;
+        replaced = target.id;
       } else if (target && target.archived_at === null) {
         const next = store.memory.revise(target.id, f.fix.content, now, { reason: `dream: ${evidence}`, evidence, verifiedBy: source, ...(kind === "playbook" ? { importance: Math.max(8, target.importance) } : {}) });
         // Made by the dream: looked at already, so a run later today doesn't read it again.
         store.memory.reviewed([next.id], now);
         applied = `revised #${target.id} → #${next.id}`;
+        replaced = target.id;
+        wrote = next.id;
       } else {
         const factKind = kind === "playbook" ? "procedure" : MEMORY_KINDS.has(f.fix.factKind ?? "") ? f.fix.factKind! : "preference";
         const fact = store.memory.remember({ content: f.fix.content, kind: factKind as never, importance: kind === "playbook" ? 8 : 7, evidence, verifiedBy: source, source: "dream" }, now);
         store.memory.reviewed([fact.id], now);
         applied = `${kind === "playbook" ? "playbook" : "remembered"} #${fact.id}`;
+        wrote = fact.id;
       }
       status = "applied";
+      if (quote) {
+        if (wrote) store.evidence.add(wrote, { quote }, now);
+        if (replaced) store.evidence.add(replaced, { quote, against: true }, now);
+      }
     } else if (kind === "prompt" || kind === "feature") {
       applied = "filed for midna's developer";
       status = "filed";
+    }
+    if (f.declined && quote) {
+      const t = store.evidence.turnDown({ tried: f.declined.tried, said: quote, instead: f.declined.instead ?? null }, now);
+      applied += `; turn-down #${t.id}`;
+      if (status === "noted") status = "applied";
     }
     const rec = store.friction.add({ dreamId, messages: f.messages, what: f.what, cause: f.cause, fixKind: kind, fix: f.fix.content ?? null, applied, status, recursOf }, now);
     if (recursOf) store.friction.recurred(recursOf, now);
     changes.push({ finding: f, id: rec.id, applied, ok: true });
   }
   return changes;
+}
+
+/** Whether the user said these words (spacing and case aside) in one of these messages. */
+function saidIn(store: Store, ids: number[], quote: string): boolean {
+  if (!ids.length) return false;
+  const norm = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
+  const rows = store.db.query(`SELECT text FROM messages WHERE role = 'user' AND id IN (${ids.map((_, i) => `$m${i}`).join(",")})`).all(Object.fromEntries(ids.map((id, i) => [`m${i}`, id])) as never) as Array<{ text: string }>;
+  return rows.some((r) => norm(r.text).includes(norm(quote)));
 }
 
 /** The success measure: friction per 100 of the user's messages, this week against the week before, and how much repeats. */

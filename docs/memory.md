@@ -117,6 +117,26 @@ Prompt and feature fixes are **filed** as work for midna's developer: `midna dre
 
 **Success measure.** Friction per 100 of Justin's messages, this week against the week before. Repeats should fall to zero.
 
+## Evidence and turn-downs (after gusteau)
+
+Borrowed from gusteau, Justin's taste layer: a preference's strength is counted from what he said, not guessed.
+
+- **Evidence** (`fact_evidence`): each time he says a fact in his own words is one *for*; saying the opposite is one *against*.
+  - Support is for minus against. Strength is `lean` at 1, `strong` at 2 (or at 1 with an "always", "never", "hate", "from now on", 항상 or 절대), and `hard` at 4 (`packages/core/src/evidence.ts`).
+  - A hard fact is a rule: it shows in "Your playbook" every turn, whatever its kind or importance.
+  - Said otherwise until nothing supports it, a fact is flagged with his words for midna to revise. Nothing is removed, and pinned facts are only flagged, as everywhere else.
+- **Tools**: `remember` takes `quote`, his words, as the first saying. `memory_said` (id, quote, against?) records it said again or contradicted. `recall` shows "2× for, 1× against", the strength and the last thing he said. The strongest memories show "(said N×)".
+- **Turn-downs** (`turned_down`): what midna offered that he turned down, what he said, and what he went with instead. They show every turn under "Tried and turned down", so midna doesn't offer them again. `turned_down retire` with a reason puts one back. This is gusteau's "tried X, said Y, went with Z".
+- **The dream feeds both**:
+  - A friction finding may carry `quote`, his exact words, and `declined` (`tried`, `instead`).
+  - A quote counts only if it appears in one of the messages the finding names; the dream may not put words in his mouth.
+  - It backs the fact the fix writes, and goes against the one it revises.
+  - A decline with a quote becomes a turn-down.
+
+What we left out of gusteau and mycelium:
+- **Scopes and promotion between projects**: midna serves one person.
+- **mycelium's re-resolution**: the dream already re-checks facts against the records they came from.
+
 ## Running it on demand
 
 - **The command:** `midna dream` runs it now and prints the report and the open work. `midna dream last` shows the last run. Over HTTP it is `POST /v1/dream` and `GET /v1/dream`, for cli, desktop, mobile and host tokens.

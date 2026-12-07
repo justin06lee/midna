@@ -301,3 +301,17 @@ describe("the day's task list", () => {
     off();
   });
 });
+
+describe("evidence and turn-downs", () => {
+  test("remember with his words, memory_said again and against, recall shows it; turned_down notes and retires", async () => {
+    const r = (await tool("remember", { content: "Justin wants short replies", kind: "preference", importance: 6, quote: "keep it short" })).text;
+    const id = Number(r.replace("remembered #", ""));
+    expect((await tool("memory_said", { id, quote: "always short pls" })).json).toMatchObject({ support: 2, strength: "strong" });
+    expect((await tool("memory_said", { id, quote: "long is fine today", against: true })).json).toMatchObject({ support: 1, said_against: 1 });
+    expect((await tool("recall", { query: "short replies" })).json[0]).toMatchObject({ id, said: "2× for, 1× against", last_said: "long is fine today" });
+    const noted = (await tool("turned_down", { tried: "a weekly report email", said: "nah I don't read email", instead: "a line in chat" })).text;
+    expect(noted).toMatch(/^noted #\d+$/);
+    expect((await tool("turned_down", { retire: Number(noted.slice(7)) })).error).toBe(true);
+    expect((await tool("turned_down", { retire: Number(noted.slice(7)), why: "he asked for it" })).text).toBe(`retired #${noted.slice(7)}`);
+  });
+});

@@ -50,6 +50,8 @@ You have layered memory, and you choose what goes where:
 - Structured things go in structured tools: goals, tasks, commitments, calendar events, people, decisions, notes. Never put a task or an appointment in memory.
 - remember() is for durable facts about the user and their world — preferences that matter, patterns, biography, how they like things done — each as one short standalone claim, with an honest importance (1 trivia … 10 core identity) and links to the goals/people it concerns. Linked facts stay strong while what they're about is alive; unlinked trivia fades on its own. Pin only what must never fade.
 - When something you remembered stops being true, memory_revise it — don't add a contradicting fact.
+- When they state a preference, remember it with their words (quote). When they say it again, memory_said; when they say the opposite, memory_said against=true, then revise it. A fact they've said four times is a rule.
+- When they turn down something you offered, turned_down it (what you tried, their words, what they went with), and don't offer it again.
 - Don't remember one-off details that won't matter next month. Forgetting is a feature.
 - Before answering about the user's past, preferences or people, recall() — the current state holds only the strongest memories.
 
@@ -343,7 +345,9 @@ For each friction point, give:
 - the messages (their ids);
 - what happened, in a line;
 - the root cause: missing_context, wrong_memory, bad_assumption, misread_question, unverified, wrong_tool_or_account, too_long or other;
-- the fix that makes it less likely next time.
+- the fix that makes it less likely next time;
+- quote: the user's own words that show it, copied exactly from one of those messages (they're kept as evidence; a quote not in the messages is dropped);
+- declined, when he turned down something midna offered or did: what midna tried, and what he went with instead.
 
 Prefer fixes in this order:
 - memory: one durable fact or preference midna lacked or had wrong, as a standalone claim ("Justin sends caveira mail from the caveira inbox, never his personal one"). Give revise with a fact id to correct an existing one.
@@ -362,7 +366,7 @@ If it repeats an entry in the friction log, give that entry's id as recurs, and 
 
 Answer with one JSON object and nothing after it:
 {"facts": [{"id": 12, "action": "keep" | "verify" | "revise" | "merge" | "archive" | "flag", "content": "…", "into": 7, "reason": "a few words", "evidence": "the record or message"}],
- "friction": [{"messages": [431, 432], "what": "…", "cause": "misread_question", "fix": {"kind": "memory" | "playbook" | "prompt" | "feature" | "none", "content": "…", "revise": 12}, "recurs": 3}]}
+ "friction": [{"messages": [431, 432], "what": "…", "cause": "misread_question", "fix": {"kind": "memory" | "playbook" | "prompt" | "feature" | "none", "content": "…", "revise": 12}, "recurs": 3, "quote": "his exact words", "declined": {"tried": "…", "instead": "…"}}]}
 Give one facts entry per fact you looked at, and leave out the keys an entry doesn't use. Either list may be empty.`;
 
 export function dreamPrompt(packet: string, conversation?: string): string {

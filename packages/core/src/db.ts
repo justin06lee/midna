@@ -658,6 +658,31 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE tasks ADD COLUMN position INTEGER;
   CREATE INDEX tasks_day ON tasks(day, position);
   `,
+  // Evidence and turn-downs (docs/memory.md, after gusteau): each time the
+  // user says a fact in their own words, or says the opposite, kept with the
+  // quote, so how strongly a fact holds is counted, not guessed. And what
+  // midna offered that they turned down, what they said, and what they went
+  // with instead, so it isn't offered again.
+  `
+  CREATE TABLE fact_evidence (
+    id INTEGER PRIMARY KEY,
+    fact_id INTEGER NOT NULL REFERENCES facts(id),
+    quote TEXT NOT NULL,
+    against INTEGER NOT NULL DEFAULT 0,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX fact_evidence_fact ON fact_evidence(fact_id);
+  CREATE TABLE turned_down (
+    id INTEGER PRIMARY KEY,
+    tried TEXT NOT NULL,
+    said TEXT NOT NULL,
+    instead TEXT,
+    at INTEGER NOT NULL,
+    retired_at INTEGER,
+    retired_why TEXT
+  );
+  CREATE INDEX turned_down_at ON turned_down(at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {
