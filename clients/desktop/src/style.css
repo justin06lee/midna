@@ -277,3 +277,19 @@ button:focus-visible, a:focus-visible, [role="menuitemradio"]:focus-visible {
 .prose-midna .md-check.done .md-box { background: var(--accent); box-shadow: none; }
 .prose-midna .md-check:active .md-box { transform: scale(0.88); }
 .prose-midna .md-check.done .md-check-text { color: var(--dimmer); text-decoration: line-through; }
+
+/* The day's list on Today (docs/tasks.md): a box, the words (click to rename), a handle to drag. */
+.day-tasks .md-check { display: flex; background: none; padding: 0; cursor: default; }
+.day-tasks .md-box { flex: none; width: 18px; height: 18px; border-radius: 9px; box-shadow: inset 0 0 0 1.5px var(--dimmer); display: grid; place-items: center; color: var(--bg); transition: background-color 0.16s, box-shadow 0.16s, transform 0.16s; }
+.day-tasks .md-check.done .md-box { background: var(--accent); box-shadow: none; }
+.day-tasks .md-check:active .md-box { transform: scale(0.88); }
+.day-task { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 38px; }
+.day-task + .day-task { border-top: 1px solid var(--line); }
+.day-task.dragging { opacity: 0.5; }
+.day-task-title { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.4; cursor: text; }
+.day-task-title.done { color: var(--dimmer); text-decoration: line-through; }
+.day-task-input { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.4; background: transparent; outline: none; color: var(--ink); }
+.day-task-input::placeholder { color: var(--dimmer); }
+.day-task-plus { width: 18px; text-align: center; color: var(--dim); }
+.day-task-handle { color: var(--dimmer); cursor: grab; padding: 4px; opacity: 0; transition: opacity 0.15s; }
+.day-task:hover .day-task-handle { opacity: 1; }

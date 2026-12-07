@@ -1,4 +1,6 @@
-import type { Overview } from "@midna/protocol";
+import { useCallback, useState } from "react";
+import type { DayList, MidnaClient, Overview } from "@midna/protocol";
+import { DayTasks, today } from "../tasks";
 import { Empty, Section } from "../ui";
 
 const DAY = 86_400_000;
@@ -12,11 +14,15 @@ const when = (ms: number, now: number) => {
 };
 
 /** The day at a glance: what's on, what's due, who's owed what, and what midna will do on its own. */
-export function Today({ overview }: { overview: Overview }) {
+export function Today({ overview, client, tasksChanged }: { overview: Overview; client: MidnaClient; tasksChanged: number }) {
   const now = Date.now();
+  const [day, setDay] = useState<DayList | null>(null);
+  const onList = useCallback((l: DayList) => setDay(l), []);
+  const progress = day && day.total ? `${day.done}/${day.total}` : "";
   const endOfTomorrow = new Date(new Date(now + DAY).toDateString()).getTime() + DAY;
   const events = overview.events.filter((e) => e.starts_at < endOfTomorrow);
-  const due = overview.tasks.filter((t) => t.owner === "user" && (t.priority === 1 || (t.due_at !== null && t.due_at < now + 2 * DAY)));
+  // The day's list shows its own; Due is what's left.
+  const due = overview.tasks.filter((t) => !day?.tasks.some((x) => x.id === t.id) && t.owner === "user" && (t.priority === 1 || (t.due_at !== null && t.due_at < now + 2 * DAY)));
   const mine = overview.commitments.filter((c) => c.direction === "mine");
   const theirs = overview.commitments.filter((c) => c.direction === "theirs");
   const midnaWill = [...overview.tasks.filter((t) => t.owner === "midna").map((t) => ({ key: `t${t.id}`, at: t.due_at, text: t.title })), ...overview.wakeups.map((w) => ({ key: `w${w.id}`, at: w.due_at, text: w.reason }))]
@@ -38,6 +44,11 @@ export function Today({ overview }: { overview: Overview }) {
             .join(" · ")}
         </p>
       </header>
+
+      {/* The day's list first, apart from the timed blocks: ticked here, in chat or on the phone. */}
+      <Section title="Tasks" aside={progress ? <span className="text-[12px] text-dim tabular">{progress}</span> : null} className="mb-7">
+        <DayTasks client={client} changed={tasksChanged} date={today()} onList={onList} />
+      </Section>
 
       <div className="grid grid-cols-1 gap-7 lg:grid-cols-2">
         <Section title="Today and tomorrow">

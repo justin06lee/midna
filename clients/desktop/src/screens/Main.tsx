@@ -250,7 +250,7 @@ export function Main({ connection, onDisconnect, onUnpaired }: { connection: Con
             </MidnaContext.Provider>
           </div>
           {(view === "today" || view === "goals") && !overview && <Loading error={overviewError} onRetry={() => setOverviewTry((n) => n + 1)} />}
-          {view === "today" && overview && <Today overview={overview} />}
+          {view === "today" && overview && <Today overview={overview} client={m.client} tasksChanged={m.tasksChanged} />}
           {view === "goals" && overview && <Objectives overview={overview} onDiscuss={discuss} />}
           {view === "computer" && <Computer />}
           {view === "vault" && <Vault client={m.client} draftKey={draftKey(connection)} />}
