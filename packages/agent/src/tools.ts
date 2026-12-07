@@ -811,6 +811,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
       about: z.array(z.object({ entity: z.enum(["goal", "person", "task", "commitment", "decision"]), id })).optional(),
       evidence,
       confirmed,
+      quote: z.string().max(500).optional().describe("The user's own words for it, as they said it: counts as the first time they said it"),
     },
     (a) => {
       const f = store.memory.remember({
@@ -823,7 +824,39 @@ export function createToolServer(ctx: ToolContext): McpServer {
         ...(a.evidence ? { evidence: a.evidence } : a.confirmed ? { evidence: "the user said so" } : {}),
         ...(a.confirmed ? { verifiedBy: byUser(true) } : {}),
       });
+      if (a.quote) store.evidence.add(f.id, { quote: a.quote });
       return `remembered #${f.id}`;
+    },
+  );
+
+  tool(
+    "memory_said",
+    "The user said a fact again, in their own words (or said the opposite: against=true). Each saying is kept with its quote; a fact said 4 times holds hard and joins your playbook, and one said otherwise until nothing holds it up is flagged for you to revise. Use it whenever they restate a preference or correct you about one — that they had to say it again is worth knowing.",
+    { id, quote: z.string().min(1).max(500).describe("Their words, as said"), against: z.boolean().optional() },
+    (a) => {
+      const s = store.evidence.add(a.id, { quote: a.quote, against: a.against });
+      return { id: a.id, support: s.support, said_for: s.for, said_against: s.against, strength: s.strength, ...(a.against && s.support <= 0 ? { note: "nothing holds it up now: revise it (memory_revise) to what they said" } : {}) };
+    },
+  );
+
+  tool(
+    "turned_down",
+    "Record something you offered or did that the user turned down: what you tried, what they said, and what they went with instead. It's shown every turn under \"Tried and turned down\", so you don't offer it again. retire (with the id and why) when they change their mind.",
+    {
+      tried: z.string().min(1).max(300).optional(),
+      said: z.string().min(1).max(500).optional().describe("Their words"),
+      instead: z.string().max(300).optional(),
+      retire: id.optional(),
+      why: z.string().max(300).optional(),
+    },
+    (a) => {
+      if (a.retire !== undefined) {
+        if (!a.why) throw new Error("say why it may be offered again");
+        if (!store.evidence.retire(a.retire, a.why)) throw new Error(`no standing turn-down #${a.retire}`);
+        return `retired #${a.retire}`;
+      }
+      if (!a.tried || !a.said) throw new Error("give what you tried and what they said");
+      return `noted #${store.evidence.turnDown({ tried: a.tried, said: a.said, instead: a.instead }).id}`;
     },
   );
   /** A fact as recall gives it: what it says, and how far to trust it as current. */
@@ -841,6 +874,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
       verified: f.verified_at ? `${ageOf(f.verified_at, now)}, by ${f.verified_by ?? "?"}` : "never",
       confidence: confidence(f, now),
       ...(f.flag ? { flagged: f.flag } : {}),
+      ...((e) => (e.for + e.against ? { said: `${e.for}× for, ${e.against}× against`, strength: e.strength, last_said: e.said } : {}))(store.evidence.of(f.id)),
       links: f.links,
     };
   };
