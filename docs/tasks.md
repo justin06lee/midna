@@ -33,7 +33,7 @@ A fenced block whose info string is `midna:<kind> <arg>` is a component. The app
 
 - **iPhone, in chat**: a card on the page's dim tone. It shows the day ("Today", "Tomorrow", or a weekday) and `3/10`, then each task with a round box. Tap the box or the row to tick it. Done items are greyed and struck. The tick has a short pop, the only motion, to confirm it took.
 - **iPhone, Today tab**: the list comes first, under the date, with progress at the right. The timed blocks come after, under "Schedule". Tap a box to tick, tap the words to rename, and empty them to delete (it asks). Hold the handle at the right and drag to reorder. Add at the foot with "Add a task".
-- **Mac, in chat**: the same card, ticked with a click.
+- **Mac**: the same card in chat, ticked with a click. Today leads with the editable list: click a box to tick, click the words to rename (empty them to delete), drag a row by its handle (shown on hover) to reorder, and add at the foot, with progress beside "Tasks". "Due" leaves out the list's own tasks.
 - Every change emits a `tasks` event on the stream, so a list on any screen fetches itself again.
 
 ## API
