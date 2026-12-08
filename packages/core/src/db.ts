@@ -683,6 +683,47 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX turned_down_at ON turned_down(at);
   `,
+  // Every ask reviewed (docs/memory.md): each of the user's asks since the
+  // last dream, labelled by whether one reply did it — and if not, why —
+  // so the share answered in one go can be counted night by night. The
+  // friction log takes a fifth fix, a check: a follow-up midna runs later
+  // to see that something landed. SQLite can't change a CHECK, so the
+  // friction table is made again with every entry in it; its own
+  // reference is renamed with it.
+  `
+  CREATE TABLE friction_next (
+    id INTEGER PRIMARY KEY,
+    dream_id INTEGER REFERENCES dreams(id),
+    found_at INTEGER NOT NULL,
+    message_ids TEXT NOT NULL,
+    what TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    fix_kind TEXT NOT NULL CHECK (fix_kind IN ('memory','playbook','check','prompt','feature','none')),
+    fix TEXT,
+    applied TEXT,
+    status TEXT NOT NULL CHECK (status IN ('applied','filed','done','declined','noted')),
+    recurs_of INTEGER REFERENCES friction_next(id),
+    recurred INTEGER NOT NULL DEFAULT 0,
+    last_recurred_at INTEGER
+  );
+  INSERT INTO friction_next SELECT id, dream_id, found_at, message_ids, what, cause, fix_kind, fix, applied, status, recurs_of, recurred, last_recurred_at FROM friction;
+  DROP TABLE friction;
+  ALTER TABLE friction_next RENAME TO friction;
+  CREATE INDEX friction_found ON friction(found_at);
+  CREATE TABLE exchanges (
+    id INTEGER PRIMARY KEY,
+    first_message INTEGER NOT NULL UNIQUE REFERENCES messages(id),
+    last_message INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    dream_id INTEGER REFERENCES dreams(id),
+    label TEXT NOT NULL CHECK (label IN ('one_go','aside','clarified','redo','prompted','failed')),
+    cause TEXT,
+    what TEXT,
+    hard INTEGER NOT NULL DEFAULT 0,
+    friction_id INTEGER REFERENCES friction(id)
+  );
+  CREATE INDEX exchanges_at ON exchanges(at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

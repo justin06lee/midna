@@ -326,8 +326,8 @@ describe("the dream: friction", () => {
       { messages: [3, 4], what: "answered about Nova", cause: "misread_question", fix: { kind: "playbook", content: "When …", revise: 9 }, recurs: 2 },
       { messages: [7], what: "fine", cause: "other", fix: { kind: "none" } },
     ]);
-    expect(parseDream('{"facts":[{"id":1,"action":"keep","reason":""}],"friction":[{"x":1}]}')).toEqual({ facts: [{ id: 1, action: "keep", reason: "" }], friction: [{ x: 1 }] });
-    expect(parseDream('[{"id":1,"action":"keep","reason":""}]')).toEqual({ facts: [{ id: 1, action: "keep", reason: "" }], friction: [] });
+    expect(parseDream('{"facts":[{"id":1,"action":"keep","reason":""}],"friction":[{"x":1}]}')).toEqual({ facts: [{ id: 1, action: "keep", reason: "" }], asks: [], friction: [{ x: 1 }] });
+    expect(parseDream('[{"id":1,"action":"keep","reason":""}]')).toEqual({ facts: [{ id: 1, action: "keep", reason: "" }], asks: [], friction: [] });
     expect(parseDream("no idea")).toBeNull();
   });
 

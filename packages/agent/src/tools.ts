@@ -909,7 +909,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
   );
   tool(
     "memory_dream_report",
-    "What last night's memory dream did: what it archived, revised, merged and flagged, why, and how memory is doing. Flagged facts need the user's word: ask when it fits, then memory_verify, memory_revise or memory_forget.",
+    "What last night's memory dream did: what it archived, revised, merged and flagged, why, and how memory is doing; which asks weren't done in one go and why, and the share that were. Flagged facts need the user's word: ask when it fits, then memory_verify, memory_revise or memory_forget.",
     {},
     () => {
       const d = store.dreams.latest();
@@ -922,7 +922,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
   );
   tool(
     "memory_dream",
-    "Run the dream now rather than at 02:00: memory checked against the records, and the conversation since the last run reviewed for friction (where the user had to repeat himself, corrected you, or you answered a different question), with memory and playbook fixes applied. Incremental and cost-capped: run it again whenever something went wrong in a conversation and you want the lesson kept now. It runs in the background, after this turn; memory_dream_report shows what it did.",
+    "Run the dream now rather than at 02:00: memory checked against the records, and every ask since the last run judged — done in one go, or not and why (a question back you didn't need, the user repeating or correcting himself, the user having to ask what you should have told him, work that failed unsaid) — with memory, playbook and follow-up-check fixes applied. Incremental and cost-capped: run it again whenever something went wrong in a conversation and you want the lesson kept now. It runs in the background, after this turn; memory_dream_report shows what it did.",
     {},
     () => {
       const asked = store.schedule.pending(200).find((w) => w.kind === "system" && w.reason === DREAM_ASKED);

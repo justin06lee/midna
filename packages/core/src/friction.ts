@@ -13,12 +13,31 @@ import { DAY, fmt } from "./time.ts";
  * feature fixes are filed as work for midna's developer.
  */
 
-export const CAUSES = ["missing_context", "wrong_memory", "bad_assumption", "misread_question", "unverified", "wrong_tool_or_account", "too_long", "other"] as const;
+export const CAUSES = [
+  "missing_context",
+  "wrong_memory",
+  "bad_assumption",
+  "misread_question",
+  "unverified",
+  "wrong_tool_or_account",
+  "too_long",
+  "needless_question",
+  "incomplete",
+  "not_proactive",
+  "silent_failure",
+  "other",
+] as const;
 export type FrictionCause = (typeof CAUSES)[number];
-export const FIX_KINDS = ["memory", "playbook", "prompt", "feature", "none"] as const;
+export const FIX_KINDS = ["memory", "playbook", "check", "prompt", "feature", "none"] as const;
 export type FixKind = (typeof FIX_KINDS)[number];
 /** Friction findings applied in one run at most. */
 export const FRICTION_MAX = 8;
+/** Follow-up checks the dream schedules in one run at most, and how far ahead (hours). */
+export const CHECKS_MAX = 3;
+const CHECK_HOURS_DEFAULT = 12;
+const CHECK_HOURS_MAX = 7 * 24;
+/** A check the dream scheduled: its wakeup's reason starts so. */
+export const CHECK_REASON = "Check (from the dream):";
 /** Messages read in one run at most (the newest are kept), and characters each. */
 const MESSAGES_MAX = 200;
 const MESSAGE_CHARS = 700;
@@ -53,7 +72,11 @@ export interface FrictionFinding {
     revise?: number;
     /** memory: the fact's kind (preference by default). */
     factKind?: string;
+    /** check: how many hours from now midna runs it (12 by default, a week at most). */
+    inHours?: number;
   };
+  /** Silent failures this is about ("job #12", "wakeup #40", "episode #7"), from tonight's list: a failure needs no message. */
+  failures?: string[];
   /** An earlier friction entry this one repeats. */
   recurs?: number;
   /** The user's own words, verbatim from one of the messages: kept as evidence for the fact the fix writes (and against the one it revises). */
@@ -143,12 +166,15 @@ export function parseFriction(raw: unknown): FrictionFinding[] {
   for (const r of raw as Array<Record<string, unknown>>) {
     if (!r || typeof r !== "object") continue;
     const messages = Array.isArray(r.messages) ? (r.messages as unknown[]).map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    const failures = Array.isArray(r.failures) ? (r.failures as unknown[]).map((x) => String(x).trim().toLowerCase()).filter((x) => /^(job|wakeup|episode) #\d+$/.test(x)) : [];
     const what = typeof r.what === "string" ? r.what.trim() : "";
     const fix = (r.fix && typeof r.fix === "object" ? r.fix : {}) as Record<string, unknown>;
     const kind = String(fix.kind ?? "none") as FixKind;
-    if (!messages.length || !what || !FIX_KINDS.includes(kind)) continue;
+    if ((!messages.length && !failures.length) || !what || !FIX_KINDS.includes(kind)) continue;
     const cause = (CAUSES as readonly string[]).includes(String(r.cause)) ? (String(r.cause) as FrictionCause) : "other";
     const f: FrictionFinding = { messages, what, cause, fix: { kind } };
+    if (failures.length) f.failures = failures;
+    if (Number.isFinite(Number(fix.inHours ?? fix.in_hours)) && Number(fix.inHours ?? fix.in_hours) > 0) f.fix.inHours = Number(fix.inHours ?? fix.in_hours);
     if (typeof fix.content === "string" && fix.content.trim()) f.fix.content = fix.content.trim();
     if (Number.isInteger(Number(fix.revise)) && Number(fix.revise) > 0) f.fix.revise = Number(fix.revise);
     if (typeof fix.factKind === "string") f.fix.factKind = fix.factKind;
@@ -173,18 +199,23 @@ export interface FrictionChange {
 const MEMORY_KINDS = new Set(["identity", "preference", "relationship", "pattern", "context", "procedure", "world"]);
 
 /**
- * Apply friction findings under guards: only friction in tonight's messages;
- * at most FRICTION_MAX; a memory fix is one fact (new, or a revision of an
- * unpinned one — a pinned one is flagged), a playbook a procedure fact the
- * context carries (importance 8); prompt and feature fixes are filed, never
- * applied. Each is logged, and a repeat counts on the entry it repeats.
+ * Apply friction findings under guards: only friction in tonight's messages
+ * (or tonight's silent failures); at most FRICTION_MAX; a memory fix is one
+ * fact (new, or a revision of an unpinned one — a pinned one is flagged), a
+ * playbook a procedure fact the context carries (importance 8), a check a
+ * one-off follow-up wakeup within the week (CHECKS_MAX a run); prompt and
+ * feature fixes are filed, never applied. Each is logged, and a repeat
+ * counts on the entry it repeats.
  */
-export function applyFriction(store: Store, findings: FrictionFinding[], read: number[], dreamId: number | null, now: number): FrictionChange[] {
+export function applyFriction(store: Store, findings: FrictionFinding[], read: number[], dreamId: number | null, now: number, opts: { failures?: string[] } = {}): FrictionChange[] {
   const seen = new Set(read);
+  const failed = new Set(opts.failures ?? []);
   const changes: FrictionChange[] = [];
+  let checks = 0;
   for (const f of findings) {
     const no = (applied: string) => changes.push({ finding: f, applied, ok: false });
-    if (!f.messages.some((id) => seen.has(id))) {
+    const about = f.messages.some((id) => seen.has(id)) || (f.failures ?? []).some((x) => failed.has(x));
+    if (!about) {
       no("not about tonight's messages");
       continue;
     }
@@ -193,7 +224,8 @@ export function applyFriction(store: Store, findings: FrictionFinding[], read: n
       continue;
     }
     const recursOf = f.recurs && store.friction.get(f.recurs) ? f.recurs : null;
-    const source = `the user (message #${f.messages.filter((id) => seen.has(id)).at(-1)})`;
+    const said = f.messages.filter((id) => seen.has(id)).at(-1);
+    const source = said ? `the user (message #${said})` : `the records (${(f.failures ?? []).join(", ")})`;
     let applied = "nothing to do";
     let status: FrictionRecord["status"] = "noted";
     const kind = f.fix.kind;
@@ -227,6 +259,15 @@ export function applyFriction(store: Store, findings: FrictionFinding[], read: n
         if (wrote) store.evidence.add(wrote, { quote }, now);
         if (replaced) store.evidence.add(replaced, { quote, against: true }, now);
       }
+    } else if (kind === "check" && f.fix.content) {
+      if (checks >= CHECKS_MAX) applied = `tonight's cap of ${CHECKS_MAX} checks reached`;
+      else {
+        const hours = Math.min(CHECK_HOURS_MAX, Math.max(1, f.fix.inHours ?? CHECK_HOURS_DEFAULT));
+        const w = store.schedule.add({ dueAt: now + hours * 3_600_000, reason: `${CHECK_REASON} ${f.fix.content}`, kind: "followup", createdBy: "dream", tz: store.settings().timezone }, now);
+        checks++;
+        applied = `check scheduled, wakeup #${w.id} at ${fmt(w.due_at, store.settings().timezone)}`;
+        status = "applied";
+      }
     } else if (kind === "prompt" || kind === "feature") {
       applied = "filed for midna's developer";
       status = "filed";
@@ -236,7 +277,7 @@ export function applyFriction(store: Store, findings: FrictionFinding[], read: n
       applied += `; turn-down #${t.id}`;
       if (status === "noted") status = "applied";
     }
-    const rec = store.friction.add({ dreamId, messages: f.messages, what: f.what, cause: f.cause, fixKind: kind, fix: f.fix.content ?? null, applied, status, recursOf }, now);
+    const rec = store.friction.add({ dreamId, messages: f.messages, what: f.failures?.length ? `${f.what} [${f.failures.join(", ")}]` : f.what, cause: f.cause, fixKind: kind, fix: f.fix.content ?? null, applied, status, recursOf }, now);
     if (recursOf) store.friction.recurred(recursOf, now);
     changes.push({ finding: f, id: rec.id, applied, ok: true });
   }

@@ -44,6 +44,8 @@ export {
 } from "./dream.ts";
 export {
   CAUSES,
+  CHECKS_MAX,
+  CHECK_REASON,
   FIX_KINDS,
   FRICTION_MAX,
   Friction,
@@ -58,6 +60,27 @@ export {
   type FrictionFinding,
   type FrictionRecord,
 } from "./friction.ts";
+export {
+  Asks,
+  DEEP_MAX,
+  LABELS,
+  asksOf,
+  deepPacket,
+  failures,
+  hardAsks,
+  oneGo,
+  oneGoLine,
+  oneGoNews,
+  parseAsks,
+  reviewPacket,
+  priorAsk,
+  type Ask,
+  type AskLabel,
+  type AskLabelEntry,
+  type AskRecord,
+  type Failure,
+  type OneGo,
+} from "./review.ts";
 export { Memory, FACT_KINDS, ARCHIVE_BELOW, FRESH_MS, ageOf, confidence, freshness, strength, type Confidence, type Fact, type FactKind, type LinkEntity, type ScoredFact } from "./memory.ts";
 export {
   Planning,

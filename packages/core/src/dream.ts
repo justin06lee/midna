@@ -317,25 +317,25 @@ export function parseDecisions(text: string): DreamDecision[] | null {
 }
 
 /**
- * The whole answer: `{"facts": [...], "friction": [...]}`, in a fence or
+ * The whole answer: `{"facts": [...], "asks": [...], "friction": [...]}`, in a fence or
  * bare; a bare array is the facts alone. Null when there is no JSON to read,
  * and nothing changes.
  */
-export function parseDream(text: string): { facts: DreamDecision[]; friction: unknown[] } | null {
+export function parseDream(text: string): { facts: DreamDecision[]; asks: unknown[]; friction: unknown[] } | null {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1] ?? text;
   const start = fenced.indexOf("{");
   const bracket = fenced.indexOf("[");
   if (start >= 0 && (bracket < 0 || start < bracket)) {
     try {
-      const o = JSON.parse(fenced.slice(start, fenced.lastIndexOf("}") + 1)) as { facts?: unknown; friction?: unknown };
+      const o = JSON.parse(fenced.slice(start, fenced.lastIndexOf("}") + 1)) as { facts?: unknown; asks?: unknown; friction?: unknown };
       const facts = parseDecisions(JSON.stringify(Array.isArray(o.facts) ? o.facts : [])) ?? [];
-      return { facts, friction: Array.isArray(o.friction) ? o.friction : [] };
+      return { facts, asks: Array.isArray(o.asks) ? o.asks : [], friction: Array.isArray(o.friction) ? o.friction : [] };
     } catch {
       return null;
     }
   }
   const facts = parseDecisions(text);
-  return facts ? { facts, friction: [] } : null;
+  return facts ? { facts, asks: [], friction: [] } : null;
 }
 
 /** Evidence that names a source — a row, the calendar, a note, a message, the user — rather than another memory. */
@@ -497,6 +497,16 @@ export interface DreamStats {
   /** Friction this week that repeats an earlier entry, and prompt/feature fixes waiting on the developer. */
   frictionRepeats7d?: number;
   frictionOpen?: number;
+  /** Every ask reviewed: this run's asks (asides left out), those done in one go, the share over 7 days and the 7 before, silent failures found. */
+  asks?: number;
+  oneGo?: number;
+  oneGoWeek?: number | null;
+  oneGoWeekBefore?: number | null;
+  silentFailures?: number;
+  /** The careful model's look at the hard asks: how many, on which model. */
+  deep?: number;
+  /** The morning brief's line on it, when it is worth one. */
+  oneGoNews?: string | null;
 }
 
 export function measure(store: Store, now: number): Pick<DreamStats, "live" | "pinned" | "flagged" | "fresh" | "corrections7d"> {
@@ -536,6 +546,11 @@ export function renderReport(r: {
   costUsd: number | null;
   skipped?: string;
   friction?: Array<{ id?: number; what: string; cause: string; applied: string; repeats?: number }>;
+  /** The asks not done in one go, and the measure's line. */
+  missed?: Array<{ ask: number; label: string; cause?: string; what?: string }>;
+  oneGo?: string;
+  /** Why the careful look at the hard asks didn't run (the triage's findings stood). */
+  deepSkipped?: string;
 }): string {
   const applied = r.changes.filter((c) => c.applied);
   const lines: string[] = [];
@@ -556,7 +571,9 @@ export function renderReport(r: {
   const refused = r.changes.filter((c) => !c.applied && c.refused && !c.refused.startsWith("no source named"));
   if (refused.length) lines.push(`- ${refused.length} verdict(s) not applied (${[...new Set(refused.map((c) => c.refused))].join("; ")})`);
   for (const f of r.friction ?? []) lines.push(`- friction${f.id ? ` #${f.id}` : ""} (${f.cause}${f.repeats ? `, repeats #${f.repeats}` : ""}): ${clip(oneLine(f.what), 160)} → ${f.applied}`);
+  for (const m of r.missed ?? []) lines.push(`- ask #${m.ask} ${m.label}${m.cause ? ` (${m.cause})` : ""}${m.what ? `: ${clip(oneLine(m.what), 160)}` : ""}`);
   if (r.skipped) lines.push(`- the model pass was skipped: ${r.skipped}`);
+  if (r.deepSkipped) lines.push(`- the careful look at the hard asks didn't run (the first pass's findings stand): ${r.deepSkipped}`);
   lines.push(
     `Health: ${r.stats.live} live facts (${r.stats.pinned} pinned, ${r.stats.flagged} flagged); ${pct(r.stats.fresh)} confirmed in the last 30 days; ${r.stats.corrections7d} correction(s) by the user this week; tonight ${r.stats.wrong} of ${r.stats.reviewed} looked at were wrong, stale or duplicated${r.stats.reviewed ? ` (${pct(r.stats.wrong / r.stats.reviewed)})` : ""}.`,
   );
@@ -566,6 +583,7 @@ export function renderReport(r: {
       `Friction: ${r.stats.friction ?? 0} found in ${r.stats.messages} new message(s); ${rate(r.stats.frictionPer100)} per 100 of the user's messages this week (${rate(r.stats.frictionPer100Before)} the week before); ${r.stats.frictionRepeats7d ?? 0} repeat(s) this week; ${r.stats.frictionOpen ?? 0} fix(es) waiting on the developer.`,
     );
   }
+  if (r.oneGo) lines.push(r.oneGo);
   if (r.model) lines.push(`Model: ${r.model}${r.costUsd !== null ? `, $${r.costUsd.toFixed(2)}` : ""}.`);
   return lines.join("\n");
 }

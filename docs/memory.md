@@ -115,7 +115,36 @@ Prompt and feature fixes are **filed** as work for midna's developer: `midna dre
 
 **The `friction` log.** Every entry is kept: found when, its cause and fix, what was done, and its status (`applied`, `filed`, `done`, `declined`, `noted`). A finding that repeats an earlier entry names it (`recurs`). The earlier entry's `recurred` count goes up, the model is asked for a stronger fix, and the report becomes notable for the morning brief.
 
-**Success measure.** Friction per 100 of Justin's messages, this week against the week before. Repeats should fall to zero.
+**Success measure.** Friction per 100 of Justin's messages, this week against the week before. Repeats should fall to zero. Since Dec 8 the headline number is the share of asks done in one go (below).
+
+## Every ask: one prompt, one answer
+
+Justin's order (Dec 8): the dream looks at **every** ask since the last run, not only the ones that went badly, toward "one prompt gets one answer, no clarifications, midna super automatic and super correctly active". Code: `packages/core/src/review.ts`; the two passes in `Assistant.dreamOnce`.
+
+**Asks.** The conversation since the cursor is cut into asks: one of his messages (or a burst of them within 5 minutes, before midna answers) and everything midna said until he wrote again. Code notes what it can see without a model: midna's last word asks him a question; he wrote again within 10 minutes; midna never replied. The ask judged last time comes again at the top of the next run, because only what follows an ask (him asking again) shows it wasn't done; its label is replaced, never counted twice, and its own friction isn't logged twice.
+
+**Labels.** Every ask gets one, kept in `exchanges`:
+- `one_go`: midna's reply did it, nothing more was needed from him;
+- `aside`: not a request ("ok", thanks): left out of the measure;
+- `clarified`: midna asked something back first;
+- `redo`: he repeated, rephrased or corrected it;
+- `prompted`: he had to ask about something midna should have brought up itself;
+- `failed`: the work failed, or no reply came.
+
+Misses get a cause: the friction causes, plus `needless_question`, `incomplete`, `not_proactive` and `silent_failure`.
+
+**Work that failed unsaid.** Code, no model: one-off wakeups that failed, and jobs that failed, timed out, or exited 0 with a log that says otherwise ("Not logged in", "Error: …") since the last run. One counts as told if midna said something about failing within half an hour, or named the work within a day. The rest are listed for the triage; each becomes friction by its ref (`job #12`), with no message needed.
+
+**Two passes, cost-capped.**
+1. **Triage** (Sonnet, the same turn as the fact check): labels every ask, logs friction with a fix for each miss it can explain, and marks the ones it can't as `hard`.
+2. **The careful look** (Opus, read-only tools, the same 15 tool calls / 10 minutes bound): at most 4 hard asks a run, each in full with the messages before and after, the playbook and the friction log. Its findings replace the triage's for those asks. It runs only while the day's $1.50 (all dreams together) has room; if it can't run or fails, the triage's findings stand and the report says so.
+
+**Fixes.** The friction fixes, plus a fifth:
+- **check**: a one-off follow-up wakeup ("Check (from the dream): see that tonight's study round ran; if it didn't, tell Justin why"), 1 hour to a week ahead (12 hours by default), at most 3 a run, created by `dream`.
+
+So the order of preference is memory, playbook, check, prompt, feature. Prompt and feature fixes (a failure that should never be silent, say) are filed for midna's developer as before.
+
+**The number.** The share of his asks done in one go: `one_go` over every label but `aside`. Each report has it for the run, the last 7 days and the 7 before, with the misses listed. The morning brief gets one line on it only when it's worth saying: work failed overnight and nobody told him; the week moved 10 points or more (10 asks or more each week); or the run went badly (under 60% on 5 asks or more).
 
 ## Evidence and turn-downs (after gusteau)
 
