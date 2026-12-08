@@ -11,9 +11,18 @@ import {
   applyDecisions,
   applyFriction,
   archiveDuplicates,
+  asksOf,
   conversationSince,
+  deepPacket,
+  failures,
   frictionHealth,
-  frictionPacket,
+  hardAsks,
+  oneGo,
+  oneGoLine,
+  oneGoNews,
+  parseAsks,
+  reviewPacket,
+  priorAsk,
   contextSections,
   fmt,
   logTail,
@@ -26,8 +35,11 @@ import {
   pinnedFacts,
   renderNow,
   renderReport,
+  type AskLabelEntry,
   type ContextSection,
   type DreamChange,
+  type DreamStats,
+  type Failure,
   type FrictionChange,
   type DreamPick,
   type DreamRecord,
@@ -43,7 +55,7 @@ import { brainProblem, checkBrainLive, howToSignIn, type BrainProblem } from "./
 import type { HandsHandle } from "./hands.ts";
 import { DREAM_TOOLS } from "./tools.ts";
 import { isHermes, type TurnFile } from "./hermes.ts";
-import { DREAM_SYSTEM, INTRODUCTION, devicesSection, dreamPrompt, eventsTask, jobTask, midTurnNote, ownTask, replyNote, stateNote, systemPrompt, took, wakeupPrompt, wakeupsPrompt, type Environment } from "./prompt.ts";
+import { DEEP_SYSTEM, DREAM_SYSTEM, INTRODUCTION, deepPrompt, devicesSection, dreamPrompt, eventsTask, jobTask, midTurnNote, ownTask, replyNote, stateNote, systemPrompt, took, wakeupPrompt, wakeupsPrompt, type Environment } from "./prompt.ts";
 import { ruriTurn } from "./ruriTurns.ts";
 
 export interface AssistantOptions {
@@ -112,8 +124,12 @@ export interface BrainChoice {
   account?: Account;
 }
 
-/** The nightly dream's model on Claude: cheap and careful enough to read facts against the records. */
+/** The nightly dream's model on Claude: cheap and careful enough to read facts against the records, and to triage every ask. */
 export const DREAM_MODEL = "claude:sonnet";
+/** The dream's careful model on Claude, for the few asks the triage marks hard. */
+export const DEEP_MODEL = "claude:opus";
+/** Since when the dream looks for work that failed unsaid: the last run's time, kept here. */
+const FAILURES_SINCE = "dream:failures";
 /** The morning brief hears of a notable dream this long after it ran. */
 const DREAM_NEWS_MS = 20 * HOUR;
 /** The dream's model turn is stopped past this many tool calls, or this long: bounded, whatever it does. */
@@ -904,13 +920,22 @@ export class Assistant {
    */
   private briefTask(w: Wakeup, tz: string): string | undefined {
     const d = this.store.dreams.latest();
-    if (!d?.notable || !d.report || d.started_at < w.due_at - DREAM_NEWS_MS) return undefined;
-    return `${ownTask(w.reason, w.kind, fmt(w.due_at, tz))}
-
-Last night's memory dream changed something that may matter (memory_dream_report has it all):
+    if (!d?.report || d.started_at < w.due_at - DREAM_NEWS_MS) return undefined;
+    let news: string | null = null;
+    try {
+      news = (JSON.parse(d.stats ?? "{}") as DreamStats).oneGoNews ?? null;
+    } catch {}
+    if (!d.notable && !news) return undefined;
+    const memory = d.notable
+      ? `\n\nLast night's memory dream changed something that may matter (memory_dream_report has it all):
 ${d.report}
 
-Mention it in one line only if the user should know or decide something: a pinned fact flagged for them to confirm, or something about them that changed. Housekeeping (duplicates, stale entries archived) isn't worth their attention.`;
+Mention it in one line only if the user should know or decide something: a pinned fact flagged for them to confirm, or something about them that changed. Housekeeping (duplicates, stale entries archived) isn't worth their attention.`
+      : "";
+    const asks = news
+      ? `\n\nHow well you've been understanding the user, from the dream's review of every ask: ${news}. Give it one line in the brief: what went wrong and what you changed so it won't again (memory_dream_report has the asks and the fixes).`
+      : "";
+    return `${ownTask(w.reason, w.kind, fmt(w.due_at, tz))}${memory}${asks}`;
   }
 
   /** Who dreams: Sonnet on the Claude account the brain would use now; another harness its own model; nobody under Hermes or while every model is capped. */
@@ -919,6 +944,33 @@ Mention it in one line only if the user should know or decide something: a pinne
     if (!pick) return { skip: "every model is at its usage limit" };
     if (isHermes(pick.model)) return { skip: "the brain is Hermes, which keeps its own memory" };
     return resolveModel(pick.model).provider === "claude" ? { model: DREAM_MODEL, ...(pick.account ? { account: pick.account } : {}) } : { model: pick.model };
+  }
+
+  /** Who looks at the hard asks: Opus on the same Claude account; another harness its own model again. */
+  private deepBrain(triage: BrainChoice): BrainChoice {
+    return resolveModel(triage.model).provider === "claude" ? { model: DEEP_MODEL, ...(triage.account ? { account: triage.account } : {}) } : triage;
+  }
+
+  /** One bounded, read-only model turn of the dream's: stopped past its tool calls or its time. */
+  private async dreamTurn(o: { w: Wakeup | null; prompt: string; system: string; brain: BrainChoice }): Promise<{ text: string; episodeId: number; costUsd: number | null }> {
+    const turn: Turn = { abort: new AbortController(), startedAt: Date.now(), ran: false, doing: null, tools: 0, reason: DREAM_REASON };
+    const watch = setInterval(() => {
+      if (turn.tools > DREAM_MAX_TOOLS || Date.now() - turn.startedAt > DREAM_MAX_MS) turn.abort.abort();
+    }, 1_000);
+    const r = await this.episode({
+      kind: "wakeup",
+      ...(o.w ? { wakeupId: o.w.id } : {}),
+      prompt: o.prompt,
+      model: o.brain.model,
+      ...(o.brain.account ? { account: o.brain.account } : {}),
+      system: o.system,
+      bare: true,
+      mode: "ask",
+      tools: DREAM_TOOLS,
+      turn,
+    }).finally(() => clearInterval(watch));
+    const costUsd = (this.store.db.query("SELECT cost_usd FROM episodes WHERE id = $id").get({ id: r.episodeId }) as { cost_usd: number | null } | null)?.cost_usd ?? null;
+    return { text: r.text, episodeId: r.episodeId, costUsd };
   }
 
   /**
@@ -957,8 +1009,16 @@ Mention it in one line only if the user should know or decide something: a pinne
     let friction: FrictionChange[] = [];
     let batch: DreamPick[] = [];
     let messages: Message[] = [];
+    let fresh: Message[] = [];
+    /** The ask judged last time and again tonight: counted then, not again. */
+    let again: number | null = null;
+    let labels: AskLabelEntry[] = [];
+    let fails: Failure[] = [];
     let faded = 0;
     let duplicates = 0;
+    let deep = 0;
+    let deepModel: string | null = null;
+    let deepSkipped: string | undefined;
     let episodeId: number | null = null;
     let model: string | null = null;
     let costUsd: number | null = null;
@@ -973,40 +1033,59 @@ Mention it in one line only if the user should know or decide something: a pinne
       // A dream that cost too much halves the next one.
       const size = previous?.cost_usd != null && previous.cost_usd > DREAM_MAX_USD ? Math.floor(DREAM_BATCH / 2) : DREAM_BATCH;
       batch = pickBatch(store, now, size);
-      messages = conversationSince(store, store.friction.cursor(store));
+      // Every ask since the last run, and the one judged last time again: only what came after it shows whether it was done.
+      const cursor = store.friction.cursor(store);
+      fresh = conversationSince(store, cursor);
+      const prior = fresh.length ? priorAsk(store, cursor) : null;
+      again = prior?.record.first_message ?? null;
+      messages = prior ? [...prior.messages, ...fresh] : fresh;
+      fails = failures(store, store.state<number>(FAILURES_SINCE) ?? now - 3 * 24 * HOUR, now);
+      const silent = fails.filter((f) => !f.told);
       const brain = this.dreamBrain();
-      if (!batch.length && !messages.length) skipped = "nothing new since the last run";
+      if (!batch.length && !fresh.length && !silent.length) skipped = "nothing new since the last run";
       else if (spent >= DREAM_DAILY_USD) skipped = `the dreams of the last 24 hours spent $${spent.toFixed(2)}, past the $${DREAM_DAILY_USD.toFixed(2)} a day they may`;
       else if ("skip" in brain) skipped = brain.skip;
       else {
         model = brain.model;
-        // Bounded: past its tool calls or its time the turn is stopped, and nothing it said is applied.
-        const turn: Turn = { abort: new AbortController(), startedAt: Date.now(), ran: false, doing: null, tools: 0, reason: DREAM_REASON };
-        const watch = setInterval(() => {
-          if (turn.tools > DREAM_MAX_TOOLS || Date.now() - turn.startedAt > DREAM_MAX_MS) turn.abort.abort();
-        }, 1_000);
-        const r = await this.episode({
-          kind: "wakeup",
-          ...(w ? { wakeupId: w.id } : {}),
-          prompt: dreamPrompt(packet(store, batch, now), messages.length ? frictionPacket(store, messages, now) : undefined),
-          model: brain.model,
-          ...(brain.account ? { account: brain.account } : {}),
-          system: DREAM_SYSTEM,
-          bare: true,
-          mode: "ask",
-          tools: DREAM_TOOLS,
-          turn,
-        }).finally(() => clearInterval(watch));
+        // 1. The triage, cheap: tonight's facts, and every ask labelled.
+        const r = await this.dreamTurn({ w, prompt: dreamPrompt(packet(store, batch, now), fresh.length || silent.length ? reviewPacket(store, messages, fails, now, prior?.record) : undefined), system: DREAM_SYSTEM, brain });
         episodeId = r.episodeId;
-        costUsd = (store.db.query("SELECT cost_usd FROM episodes WHERE id = $id").get({ id: r.episodeId }) as { cost_usd: number | null } | null)?.cost_usd ?? null;
+        costUsd = r.costUsd;
         const answer = parseDream(r.text);
         if (!answer) skipped = "its answer wasn't the JSON asked for, so nothing changed";
         else {
+          changes.push(...applyDecisions(store, answer.facts, batch.map((p) => p.fact.id), Date.now()));
+          labels = parseAsks(answer.asks);
+          let findings = parseFriction(answer.friction);
+          // 2. The careful model, on the few asks the triage couldn't explain, while the day's cap allows.
+          const asks = asksOf(messages);
+          const hard = hardAsks(asks, labels);
+          if (hard.length && spent + (costUsd ?? 0) < DREAM_DAILY_USD) {
+            const careful = this.deepBrain(brain);
+            try {
+              const d = await this.dreamTurn({ w, prompt: deepPrompt(deepPacket(store, hard, fails, now)), system: DEEP_SYSTEM, brain: careful });
+              deepModel = careful.model;
+              costUsd = (costUsd ?? 0) + (d.costUsd ?? 0);
+              const second = parseDream(d.text);
+              if (!second) deepSkipped = "its answer wasn't the JSON asked for";
+              else {
+                // Its findings stand for those asks in place of the triage's.
+                const theirs = (ids: number[]) => hard.some((h) => ids.some((m) => m >= h.ask.first && m <= h.ask.last));
+                findings = [...findings.filter((f) => !theirs(f.messages)), ...parseFriction(second.friction)];
+                deep = hard.length;
+              }
+            } catch (err) {
+              const why = String((err as Error).message ?? err);
+              deepSkipped = /interrupt/i.test(why) ? `it ran past its ${DREAM_MAX_TOOLS} tool calls or ${DREAM_MAX_MS / 60_000} minutes and was stopped` : `it failed: ${why}`;
+            }
+          } else if (hard.length) deepSkipped = `the day's $${DREAM_DAILY_USD.toFixed(2)} is spent`;
           const at = Date.now();
-          changes.push(...applyDecisions(store, answer.facts, batch.map((p) => p.fact.id), at));
-          friction = applyFriction(store, parseFriction(answer.friction), messages.map((m) => m.id), id, at);
-          // Read: the next run starts after these messages.
-          if (messages.length) store.friction.setCursor(store, messages.at(-1)!.id);
+          // Friction is new only if tonight's messages show it: the ask judged again had its own logged last time.
+          friction = applyFriction(store, findings, fresh.map((m) => m.id), id, at, { failures: silent.map((f) => f.ref) });
+          store.asks.record(asks, labels, id, friction.filter((f) => f.ok && f.id).map((f) => ({ id: f.id!, messages: f.finding.messages })));
+          // Read: the next run starts after these messages, and looks for failures from now on.
+          if (fresh.length) store.friction.setCursor(store, fresh.at(-1)!.id);
+          store.setState(FAILURES_SINCE, now);
           looked = true;
         }
       }
@@ -1017,26 +1096,36 @@ Mention it in one line only if the user should know or decide something: a pinne
     const at = Date.now();
     const wrong = changes.filter((c) => c.applied && (c.action === "archive" || c.action === "merge" || c.action === "revise")).length;
     const health = frictionHealth(store, at);
-    const stats = {
+    const measured = oneGo(store, labels.filter((l) => l.ask !== again), looked ? fails.filter((f) => !f.told).length : 0, at);
+    const stats: DreamStats = {
       ...measure(store, at),
       reviewed: looked ? batch.length : 0,
       wrong,
       faded,
       duplicates,
       batch: batch.length,
-      messages: looked ? messages.length : 0,
+      messages: looked ? fresh.length : 0,
       friction: friction.filter((f) => f.ok).length,
       frictionPer100: health.per100,
       frictionPer100Before: health.per100Before,
       frictionRepeats7d: health.repeats7d,
       frictionOpen: health.open,
+      asks: measured.asks,
+      oneGo: measured.oneGo,
+      oneGoWeek: measured.week,
+      oneGoWeekBefore: measured.weekBefore,
+      silentFailures: measured.silent,
+      deep,
+      oneGoNews: looked ? oneGoNews(measured) : null,
     };
     const found = friction.filter((f) => f.ok).map((f) => ({ ...(f.id ? { id: f.id } : {}), what: f.finding.what, cause: f.finding.cause, applied: f.applied, ...(f.finding.recurs ? { repeats: f.finding.recurs } : {}) }));
-    const report = renderReport({ at: now, tz, changes, stats, model, costUsd, friction: found, ...(skipped ? { skipped } : {}) });
+    const missed = labels.filter((l) => l.label !== "one_go" && l.label !== "aside").map((l) => ({ ask: l.ask, label: l.label, ...(l.cause ? { cause: l.cause } : {}), ...(l.what ? { what: l.what } : {}) }));
+    const models = deepModel ? `${model} for every ask, ${deepModel} for ${deep || "the"} hard one(s)` : model;
+    const report = renderReport({ at: now, tz, changes, stats, model: models, costUsd, friction: found, missed, ...(looked ? { oneGo: oneGoLine(measured) } : {}), ...(skipped ? { skipped } : {}), ...(deepSkipped ? { deepSkipped } : {}) });
     // Worth the morning brief: what notable() says of the facts, or friction that came back despite its fix.
     const worth = notable(changes) || friction.some((f) => f.ok && f.finding.recurs);
-    store.dreams.finish(id, { episodeId, model, costUsd, stats, changes, report, notable: worth, error });
-    console.log(`[midna] ${report.split("\n")[0]}${stats.friction ? `; ${stats.friction} friction point(s)` : ""}${skipped ? ` (model pass skipped: ${skipped})` : ""}`);
+    store.dreams.finish(id, { episodeId, model: deepModel ? `${model}+${deepModel}` : model, costUsd, stats, changes, report, notable: worth, error });
+    console.log(`[midna] ${report.split("\n")[0]}${looked ? `; ${oneGoLine(measured)}` : ""}${stats.friction ? `; ${stats.friction} friction point(s)` : ""}${skipped ? ` (model pass skipped: ${skipped})` : ""}`);
     return store.dreams.latest();
   }
 

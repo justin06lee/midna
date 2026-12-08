@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { DREAM_REASON, type DreamStats } from "@midna/core";
-import { BrainError, DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
+import { CHECK_REASON, DREAM_REASON, type DreamStats } from "@midna/core";
+import { BrainError, DEEP_MODEL, DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
 import { MidnaClient } from "@midna/protocol";
 import { readFileSync } from "node:fs";
 import { startDaemon, type RunningDaemon } from "../src/index.ts";
@@ -244,6 +244,105 @@ describe("the memory dream", () => {
     expect(replies[1]).toContain("already on its way");
     expect(JSON.parse(dream.stats!).messages).toBeGreaterThanOrEqual(1);
     expect(s.friction.cursor(s)).toBeGreaterThanOrEqual(said);
+  });
+
+  test("every ask is judged: the triage labels them all, the careful model takes the hard one, a silent failure gets a check, and the brief hears of it", async () => {
+    const s = daemon.store;
+    const client = new MidnaClient(daemon.url, readFileSync(join(home, "host.token"), "utf8").trim());
+    const say = (role: "user" | "midna", text: string) => s.log.addMessage({ conversationId: "main", role, text, client: role === "user" ? "imsg" : "chat", seen: true }).id;
+    const q1 = say("user", "what's on today?");
+    say("midna", "Gym at 7, then the funding call.");
+    const q2 = say("user", "move gym to 8");
+    const r2 = say("midna", "Should I move it to 8am or 8pm?");
+    const q3 = say("user", "8pm obviously, like always");
+    say("midna", "Moved to 20:00.");
+    // Tonight's study round died, and nobody said so.
+    const study = s.schedule.add({ dueAt: Date.now(), reason: "Run tonight's study round", tz: "Asia/Seoul" });
+    s.db.query("UPDATE wakeups SET status = 'failed', fired_at = $at WHERE id = $id").run({ at: Date.now(), id: study.id });
+    await Bun.sleep(5);
+    let triage = "";
+    let careful: BrainRun | null = null;
+    answer = async (run) => {
+      if (run.systemPrompt.startsWith("You are the memory keeper")) {
+        triage = run.prompt;
+        return JSON.stringify({
+          facts: [],
+          asks: [
+            { ask: q1, label: "one_go" },
+            { ask: q2, label: "clarified", cause: "needless_question", what: "asked am or pm", hard: true },
+            { ask: q3, label: "one_go" },
+          ],
+          friction: [
+            { messages: [q2, r2], what: "the triage's guess", cause: "other", fix: { kind: "memory", content: "should be replaced by the careful pass" } },
+            { failures: [`wakeup #${study.id}`], what: "the study round failed and nobody said", cause: "silent_failure", fix: { kind: "check", content: "See that tonight's study round ran; if it didn't, tell Justin why", inHours: 20 } },
+          ],
+        });
+      }
+      if (run.systemPrompt.startsWith("You are the careful half")) {
+        careful = run;
+        return JSON.stringify({ friction: [{ messages: [q2, r2, q3], what: "asked am or pm though the gym is always in the evening", cause: "needless_question", fix: { kind: "playbook", content: "When Justin moves the gym, it's the evening unless he says otherwise" }, quote: "8pm obviously" }] });
+      }
+      return "ok";
+    };
+    const r = await client.dream();
+    expect(triage).toContain(`## Ask #${q2}\n`);
+    expect(triage).toContain("(noticed: midna's last word asks the user a question");
+    expect(triage).toContain(`- wakeup #${study.id}`);
+    // Only the hard ask goes to the careful model, in full.
+    expect(careful).not.toBeNull();
+    expect(careful!).toMatchObject({ model: DEEP_MODEL, mode: "ask" });
+    expect(careful!.prompt).toContain(`## Ask #${q2}: the triage says clarified (needless_question): asked am or pm`);
+    expect(careful!.prompt).not.toContain(`## Ask #${q1}`);
+    // Its finding stands in place of the triage's for that ask.
+    expect(s.memory.live().some((f) => f.content === "should be replaced by the careful pass")).toBe(false);
+    const rule = s.memory.live().find((f) => f.content.startsWith("When Justin moves the gym"))!;
+    expect(rule.kind).toBe("procedure");
+    expect(s.evidence.of(rule.id)).toMatchObject({ for: 1, said: "8pm obviously" });
+    // The silent failure's fix: a check, a wakeup for later.
+    const check = s.db.query("SELECT due_at, created_by FROM wakeups WHERE reason LIKE $r AND status = 'pending'").get({ r: `${CHECK_REASON}%` }) as { due_at: number; created_by: string };
+    expect(check.created_by).toBe("dream");
+    expect(check.due_at).toBeGreaterThan(Date.now() + 19 * 3_600_000);
+    // Every ask labelled and kept; the measure.
+    const kept = s.db.query("SELECT first_message, label, friction_id FROM exchanges ORDER BY first_message").all() as Array<{ first_message: number; label: string; friction_id: number | null }>;
+    expect(kept.map((k) => [k.first_message, k.label])).toEqual([
+      [q1, "one_go"],
+      [q2, "clarified"],
+      [q3, "one_go"],
+    ]);
+    expect(kept[1]!.friction_id).not.toBeNull();
+    const stats = JSON.parse((s.dreams.latest()!).stats!) as DreamStats;
+    expect(stats).toMatchObject({ asks: 3, oneGo: 2, silentFailures: 1, deep: 1 });
+    expect(stats.oneGoNews).toBe("1 piece(s) of work failed overnight and nobody told the user");
+    expect(r.dream!.report).toContain("One go: 2 of 3 ask(s) done in one go (67%)");
+    expect(r.dream!.report).toContain(`- ask #${q2} clarified (needless_question): asked am or pm`);
+    expect(r.dream!.model).toBe(`${DREAM_MODEL}+${DEEP_MODEL}`);
+    expect(r.dream!.report).toContain(`Model: ${DREAM_MODEL} for every ask, ${DEEP_MODEL} for 1 hard one(s)`);
+
+    // The morning brief gets a line on it.
+    let brief = "";
+    answer = async (run) => {
+      if (run.prompt.includes("Morning brief")) brief = run.prompt;
+      return "ok";
+    };
+    s.schedule.add({ dueAt: Date.now(), reason: "morning brief", kind: "ritual", createdBy: "system", tz: "Asia/Seoul" });
+    await until("the brief", () => brief);
+    expect(brief).toContain("How well you've been understanding the user, from the dream's review of every ask: 1 piece(s) of work failed overnight and nobody told the user.");
+
+    // The next run judges the last ask again, with what came after it, and counts it once.
+    const q4 = say("user", "wait, did you move it to 20:00 on the calendar too?");
+    let again = "";
+    answer = async (run) => {
+      if (run.systemPrompt.startsWith("You are the memory keeper")) {
+        again = run.prompt;
+        return JSON.stringify({ facts: [], asks: [{ ask: q3, label: "redo", cause: "incomplete" }, { ask: q4, label: "one_go" }], friction: [] });
+      }
+      return "ok";
+    };
+    // (The stand-in's costs climb run by run: tonight's budget is reset so the model pass runs.)
+    s.db.query("UPDATE dreams SET cost_usd = 0").run();
+    await client.dream();
+    expect(again).toContain(`## Ask #${q3} (judged last time: one_go`);
+    expect(s.db.query("SELECT label, cause FROM exchanges WHERE first_message = $q").all({ q: q3 })).toEqual([{ label: "redo", cause: "incomplete" }]);
   });
 
   test("past the day's budget only the free part runs", async () => {

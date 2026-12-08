@@ -1,4 +1,4 @@
-export { Assistant, DREAM_MODEL, QUEUE_PREFIX, type AssistantOptions, type BrainChoice } from "./assistant.ts";
+export { Assistant, DEEP_MODEL, DREAM_MODEL, QUEUE_PREFIX, type AssistantOptions, type BrainChoice } from "./assistant.ts";
 export { ACCOUNTS, accountEmails, capKey, claudeConfigDir, otherAccount, usableAccount } from "./accounts.ts";
 export { yagamiBrain, resolveModel, checkModel, installedBrains, BrainError, type Brain, type BrainRun, type BrainResult, type TurnUsage } from "./brain.ts";
 export { brainModels } from "./models.ts";
