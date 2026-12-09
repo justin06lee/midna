@@ -288,11 +288,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     // Each minute: an occasion to suggest something from where the user is (an errand nearby, time to leave) wakes midna, which decides.
     if (Date.now() - looked > 60_000) {
       looked = Date.now();
-      const c = store.suggestions.candidates(looked)[0];
-      if (c) {
-        store.suggestions.record({ kind: c.kind, ref: c.ref, state: "woke" }, looked);
-        store.schedule.add({ reason: suggestionTask(c), kind: "followup", createdBy: "location", tz: tz() }, looked);
-        console.log(`[midna] suggestions: woke midna for ${c.ref}`);
+      // Never at the cost of the tick: an occasion that can't be acted on is logged, and the rest of the tick runs.
+      try {
+        const c = store.suggestions.candidates(looked)[0];
+        if (c) {
+          store.schedule.add({ dueAt: looked, reason: suggestionTask(c), kind: "followup", createdBy: "location", tz: tz() }, looked);
+          store.suggestions.record({ kind: c.kind, ref: c.ref, state: "woke" }, looked);
+          console.log(`[midna] suggestions: woke midna for ${c.ref}`);
+        }
+      } catch (err) {
+        console.error(`[midna] suggestions: ${(err as Error).message}`);
       }
     }
     // Hourly: uploads nobody sent, files staged by turns that never replied, and old events.
