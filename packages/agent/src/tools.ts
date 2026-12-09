@@ -925,7 +925,8 @@ export function createToolServer(ctx: ToolContext): McpServer {
     "Run the dream now rather than at 02:00: memory checked against the records, and every ask since the last run judged — done in one go, or not and why (a question back you didn't need, the user repeating or correcting himself, the user having to ask what you should have told him, work that failed unsaid) — with memory, playbook and follow-up-check fixes applied. Incremental and cost-capped: run it again whenever something went wrong in a conversation and you want the lesson kept now. It runs in the background, after this turn; memory_dream_report shows what it did.",
     {},
     () => {
-      const asked = store.schedule.pending(200).find((w) => w.kind === "system" && w.reason === DREAM_ASKED);
+      // Waiting or already running: the scheduler may have taken it up while this turn goes on.
+      const asked = store.schedule.ritual(DREAM_ASKED);
       if (asked) return "a dream is already on its way; memory_dream_report shows it once it has run";
       store.schedule.add({ dueAt: Date.now(), reason: DREAM_ASKED, kind: "system", createdBy: `${ctx.episodeKind}:${ctx.episodeId ?? "?"}`, tz: tz() });
       return "the dream starts in a moment, after this turn; memory_dream_report shows what it did";

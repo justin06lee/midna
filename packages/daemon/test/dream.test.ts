@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CHECK_REASON, DREAM_REASON, type DreamStats } from "@midna/core";
-import { BrainError, DEEP_MODEL, DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
+import { BrainError, DEEP_MODEL, DREAM_ASKED, DREAM_MODEL, DREAM_TOOLS, type Brain, type BrainRun } from "@midna/agent";
 import { MidnaClient } from "@midna/protocol";
 import { readFileSync } from "node:fs";
 import { startDaemon, type RunningDaemon } from "../src/index.ts";
@@ -232,14 +232,28 @@ describe("the memory dream", () => {
     const said = s.log.addMessage({ conversationId: "main", role: "user", text: "you keep forgetting my brother's name", client: "chat", seen: true }).id;
     const last = s.dreams.latest()!.id;
     let replies: string[] = [];
+    // The dream's model turn waits until the second ask is in, so the dream is still going when it comes.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
     answer = async (run, tools) => {
-      if (run.systemPrompt.startsWith("You are the memory keeper")) return JSON.stringify({ facts: [], friction: [] });
+      if (run.systemPrompt.startsWith("You are the memory keeper")) {
+        await held;
+        return JSON.stringify({ facts: [], friction: [] });
+      }
       const call = async () => ((await tools.callTool({ name: "memory_dream", arguments: {} })) as { content: Array<{ text: string }> }).content[0]!.text;
-      replies = [await call(), await call()];
+      const first = await call();
+      // The scheduler takes the asked dream up while this turn goes on (it did on the Jetson): a second ask then still finds it.
+      await until("the asked dream taken up", () => s.schedule.ritual(DREAM_ASKED)?.status === "running");
+      replies = [first, await call()];
+      release();
       return "ok";
     };
     s.schedule.add({ dueAt: Date.now(), reason: "check on the brother thing", tz: "Asia/Seoul" });
+    await until("both asks", () => replies.length === 2);
     const dream = await until("the dream", () => (s.dreams.latest()!.id !== last ? s.dreams.latest() : null));
+    await Bun.sleep(200);
+    // One dream, not two.
+    expect((s.db.query("SELECT COUNT(*) AS n FROM dreams WHERE id > $last").get({ last }) as { n: number }).n).toBe(1);
     expect(replies[0]).toContain("the dream starts in a moment");
     expect(replies[1]).toContain("already on its way");
     expect(JSON.parse(dream.stats!).messages).toBeGreaterThanOrEqual(1);

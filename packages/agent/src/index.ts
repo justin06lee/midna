@@ -5,7 +5,7 @@ export { brainModels } from "./models.ts";
 export { handleMcp } from "./mcp.ts";
 export { handleLedgerMcp, kogCommand, LedgerError, ledgerReader, ledgerWatch, readLedger } from "./ledger.ts";
 export { handleVaultMcp, createVaultServer, type VaultLookup } from "./vaultTools.ts";
-export { DREAM_TOOLS, createToolServer, type ToolContext } from "./tools.ts";
+export { DREAM_ASKED, DREAM_TOOLS, createToolServer, type ToolContext } from "./tools.ts";
 export { kakaoSearch, inKorea, KAKAO_CATEGORIES, type NearbyHit, type NearbyQuery, type NearbySearch } from "./nearby.ts";
 export type { HandsHandle, HandsRequest, HandsOutcome } from "./hands.ts";
 export type { JobsHandle, JobStart } from "./jobs.ts";
