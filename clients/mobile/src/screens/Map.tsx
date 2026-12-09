@@ -372,7 +372,7 @@ const s = StyleSheet.create({
   floating: { position: "absolute", left: 12, right: 12 },
   card: { borderRadius: 28, padding: 20, overflow: "hidden" },
   cardBody: { gap: 6 },
-  cardTitle: face(20, "bold", 26),
+  cardTitle: face(21, "bold", 26),
   meta: face(14, "regular", 20),
   line: face(16, "regular", 22),
   actions: { flexDirection: "row", gap: 8, marginTop: 10 },

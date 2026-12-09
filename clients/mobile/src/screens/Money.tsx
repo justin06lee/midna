@@ -248,7 +248,7 @@ function Entry({ entry, first, t }: { entry: LedgerEntry; first: boolean; t: The
             </Text>
           ) : null}
         </View>
-        <Text style={[s.amount, { color: amount.tone === "in" ? t.ok : amount.tone === "moved" ? t.inkSoft : t.ink }]}>{amount.text}</Text>
+        <Text style={[s.amount, { color: amount.tone === "moved" ? t.inkSoft : t.ink }]}>{amount.text}</Text>
       </View>
     </View>
   );
@@ -281,6 +281,6 @@ const s = StyleSheet.create({
   note: face(13, "regular", 18),
   amount: { ...face(16), ...figures },
   empty: { flex: 1, alignItems: "center", paddingHorizontal: 32, gap: 12 },
-  emptyTitle: { ...face(17, "bold"), textAlign: "center" },
+  emptyTitle: { ...face(19, "bold"), textAlign: "center" },
   emptyText: { ...face(14, "regular", 20), textAlign: "center" },
 });

@@ -205,7 +205,7 @@ function Entry({ entry }: { entry: LedgerEntry }) {
         <div className="selectable truncate text-[13px]">{entry.description || entry.other}</div>
         {note && <div className="mt-0.5 truncate text-[11.5px] text-dim">{note}</div>}
       </div>
-      <span className={`selectable tabular shrink-0 text-[13px] ${amount.tone === "in" ? "text-[var(--ok)]" : amount.tone === "moved" ? "text-dim" : "text-ink"}`}>{amount.text}</span>
+      <span className={`selectable tabular shrink-0 text-[13px] ${amount.tone === "moved" ? "text-dim" : "text-ink"}`}>{amount.text}</span>
     </div>
   );
 }
