@@ -59,6 +59,7 @@ export default defineConfig({
       { find: /^@expo\/ui\/swift-ui\/modifiers$/, replacement: stub("expo-ui/modifiers.ts") },
       { find: /^@expo\/ui\/swift-ui$/, replacement: stub("expo-ui/swift-ui.tsx") },
       { find: /^expo-sqlite\/kv-store$/, replacement: stub("kv-store.ts") },
+      { find: /^expo-maps$/, replacement: stub("expo-maps.tsx") },
       { find: /^expo-(clipboard|network|sharing|file-system|image|document-picker|image-picker|secure-store|symbols|glass-effect|linear-gradient)$/, replacement: `${HERE}/stubs/expo-$1.tsx` },
     ],
   },
