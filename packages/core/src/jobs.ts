@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
-import type { Schedule } from "./schedule.ts";
+import type { Schedule, Wakeup } from "./schedule.ts";
 
 /**
  * Long work midna starts from a turn — a render, a build, a `claude -p`
@@ -40,6 +40,9 @@ export interface Job {
   started_at: number;
   ended_at: number | null;
 }
+
+/** A recurring wakeup whose jobs fail this many times in a row is paused, with one note to the user. */
+export const REPEAT_FAILS = 3;
 
 /** How much of a log's end goes in a wakeup's prompt. */
 export const LOG_TAIL_BYTES = 6_000;
@@ -97,6 +100,32 @@ export class Jobs {
       }
       return this.get(id);
     })();
+  }
+
+  /**
+   * The recurring wakeup that started this job (from the turn it ran in),
+   * if it still recurs, and its jobs that failed or timed out in a row up
+   * to and including this one, newest first. A job that worked ends the
+   * run; ones stopped by hand or still going don't count either way.
+   */
+  repeatStreak(jobId: number): { wakeup: Wakeup; failed: Job[] } | null {
+    const src = this.db
+      .query("SELECT e.wakeup_id AS w FROM jobs j JOIN episodes e ON e.id = j.episode_id WHERE j.id = $id AND e.wakeup_id IS NOT NULL")
+      .get({ id: jobId }) as { w: number } | null;
+    const wakeup = src ? this.schedule.get(src.w) : null;
+    if (!wakeup?.cron || wakeup.status === "cancelled") return null;
+    const jobs = this.db
+      .query(
+        `SELECT j.* FROM jobs j JOIN episodes e ON e.id = j.episode_id
+         WHERE e.wakeup_id = $w AND j.id <= $id AND j.status IN ('done','failed','timeout') ORDER BY j.id DESC LIMIT 50`,
+      )
+      .all({ w: wakeup.id, id: jobId }) as Job[];
+    const failed: Job[] = [];
+    for (const j of jobs) {
+      if (j.status === "done") break;
+      failed.push(j);
+    }
+    return { wakeup, failed };
   }
 
   /** The job whose ending this wakeup reports. */

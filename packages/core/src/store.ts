@@ -6,7 +6,7 @@ import { openDatabase } from "./db.ts";
 import { Devices } from "./devices.ts";
 import { Hands } from "./hands.ts";
 import { Inbound } from "./inbound.ts";
-import { Jobs } from "./jobs.ts";
+import { Jobs, REPEAT_FAILS } from "./jobs.ts";
 import { Alarms } from "./alarms.ts";
 import { Focus } from "./focus.ts";
 import { Location } from "./location.ts";
@@ -21,7 +21,7 @@ import { Asks } from "./review.ts";
 import { Planning } from "./planning.ts";
 import { Imsg } from "./imsg.ts";
 import { Push } from "./push.ts";
-import { Outbox, Schedule } from "./schedule.ts";
+import { Outbox, Schedule, type Wakeup } from "./schedule.ts";
 
 export interface Settings {
   /** What the user calls the assistant. */
@@ -165,6 +165,31 @@ export class Store {
     const text = [record.logText ?? item.text, files].filter(Boolean).join("\n");
     this.log.addMessage({ conversationId: item.conversationId ?? MAIN, role: "midna", text, client: record.client, seen: record.seenByBrain, outboxId: sent.id }, now);
     return sent;
+  }
+
+  /**
+   * A job ended: if a recurring wakeup started it and its last REPEAT_FAILS
+   * jobs all failed or timed out, stop the wakeup (cancelled, so it isn't
+   * rescheduled) and tell the user once. Returns the wakeup paused, if any.
+   */
+  pauseFailingRepeat(jobId: number, now = Date.now()): Wakeup | null {
+    const streak = this.jobs.repeatStreak(jobId);
+    if (!streak || streak.failed.length < REPEAT_FAILS) return null;
+    const { wakeup, failed } = streak;
+    this.schedule.cancel(wakeup.id);
+    const last = failed[0]!;
+    const how = last.status === "timeout" ? "timed out" : `failed${last.exit_code !== null ? ` (exit ${last.exit_code})` : ""}`;
+    const what = wakeup.reason.replace(/\s+/g, " ").trim();
+    this.say(
+      {
+        kind: "notification",
+        conversationId: MAIN,
+        text: `I've paused "${what.length > 80 ? `${what.slice(0, 79)}…` : what}" (wakeup #${wakeup.id}, ${wakeup.cron}): its job failed ${failed.length} times in a row (jobs ${failed.map((j) => `#${j.id}`).reverse().join(", ")}), the last one ${how}. Log: ${last.log_path}. It stays off until it's fixed and started again.`,
+      },
+      { client: "system", seenByBrain: false },
+      now,
+    );
+    return wakeup;
   }
 
   close(): void {

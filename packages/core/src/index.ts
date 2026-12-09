@@ -10,7 +10,7 @@ export { Suggestions, ERRAND_NEAR_M, ERRAND_AGAIN_MS, type Candidate } from "./s
 export { Alarms, nextRing } from "./alarms.ts";
 export { Focus } from "./focus.ts";
 export { Permissions, asAnswer, type PermissionRecord } from "./permissions.ts";
-export { Jobs, LOG_TAIL_BYTES, logTail, type Job, type JobStatus } from "./jobs.ts";
+export { Jobs, LOG_TAIL_BYTES, REPEAT_FAILS, logTail, type Job, type JobStatus } from "./jobs.ts";
 export { Log, MAIN, replyRef, spendKind, type Conversation, type Message, type TurnTokens } from "./log.ts";
 export {
   DREAM_BATCH,

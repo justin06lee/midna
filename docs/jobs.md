@@ -29,6 +29,8 @@ A wakeup comes due at once. midna reads, as a background notification rather tha
 
 Nothing reaches the user unless midna sends it with `message_user`. There is no wakeup for a job midna stopped itself.
 
+**A recurring job that keeps failing is stopped.** A job started from a recurring wakeup (a `cron` one, like an hourly watcher) belongs to it. When that wakeup's last 3 jobs have all failed or timed out (stopped ones don't count, and one that worked resets the count), the daemon cancels the wakeup so it isn't rescheduled. It also sends the user one note naming it, the jobs and the last log (`Store.pauseFailingRepeat`, `REPEAT_FAILS`). This came from friction #8: an hourly watcher timed out 13 times in a row and nobody was told. It stays off until midna schedules it again.
+
 ## How a job outlives things
 
 Each job has a folder, `MIDNA_HOME/jobs/job-…/`, holding `wrapper.sh`, `run.sh` (the command), `log`, `pid`, and `exit`. The wrapper, a small `sh` script, writes `pid` first and `exit` when the command ends. Only `/bin/sh <its path>` goes on the launch command line: systemd rewrites `$` and `%` there, which in 0.10.0 left a literal `$` in every job's pid file on the Jetson. The exit file is how the daemon learns how a job ended, even if the daemon was down when it did.

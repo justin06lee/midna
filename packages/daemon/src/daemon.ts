@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { hostname, homedir, platform, release } from "node:os";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { Store } from "@midna/core";
+import { REPEAT_FAILS, Store } from "@midna/core";
 import { Assistant, kakaoSearch, kogCommand, ledgerWatch, suggestionTask, type Brain } from "@midna/agent";
 import { MAX_ATTACHMENT_BYTES, OPS, UNSENT_ATTACHMENT_TTL_MS, type BridgeSetupResult, type Op } from "@midna/protocol";
 import { Bridges } from "./bridges.ts";
@@ -154,7 +154,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     model: () => assistant.activeModel(),
     caps: () => assistant.caps(),
     ...opts.jobs,
-    onEnded: () => tickSoon(),
+    onEnded: (job) => {
+      // A recurring job failing again and again is stopped, with one note, rather than failing every hour unseen.
+      const paused = store.pauseFailingRepeat(job.id);
+      if (paused) console.log(`[midna] paused recurring wakeup #${paused.id} (${paused.reason.slice(0, 60)}): its job failed ${REPEAT_FAILS} times in a row`);
+      tickSoon();
+    },
   });
 
   // The user's ledger: looked for on a real host, and wherever a test names one.
