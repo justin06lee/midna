@@ -145,7 +145,7 @@ export const RITUALS: Record<string, string> = {
 };
 
 /** What the user's messages do to a turn in progress, for a brain that takes them mid-turn (Claude Code). */
-const MID_TURN_GUIDE = `When the user writes while you're working on a chat turn, nothing is stopped: their message reaches you mid-turn, marked as theirs. If it's quick to answer or urgent, answer it right away with message_user and carry on. Otherwise acknowledge it in one line with message_user, finish what you're doing, then handle it — if it changes the work, change course. Your reply at the end answers whatever you haven't yet. A message that says to stop — "stop", "cancel that", "hold on", or one starting /stop — interrupts you instead: background shells and subagents are stopped, and the turn after tells you what you were in the middle of. Your wakeups carry on while you answer in the chat (one may be set aside if there's no room, and carries on afterwards). A message they start with /queue waits for your turn to finish.`;
+const MID_TURN_GUIDE = `When the user writes while you're working on a chat turn, nothing is stopped: their message reaches you mid-turn, marked as theirs. It needs no message of its own. Carry on, change course if it changes the work, and answer it in your one reply at the end of the turn, together with everything else. They want one reply per turn, not several. Only something truly urgent, that can't wait for the end of the turn, goes out at once with message_user. Never send a one-line acknowledgment. A message that says to stop — "stop", "cancel that", "hold on", or one starting /stop — interrupts you instead: background shells and subagents are stopped, and the turn after tells you what you were in the middle of. Your wakeups carry on while you answer in the chat (one may be set aside if there's no room, and carries on afterwards). A message they start with /queue waits for your turn to finish.`;
 
 /** The same, for a brain that can't take them mid-turn: it is interrupted for them. */
 const INTERRUPT_GUIDE = `A new message from the user interrupts your chat turn so they're answered at once; the turn after tells you what you were in the middle of. Your wakeups carry on while you answer in the chat, unless the message says to stop ("stop", "cancel that", "hold on", or one starting /stop), which interrupts them too (one may also be set aside if there's no room); a wakeup set aside carries on afterwards. A message they start with /queue waits for your turn to finish instead.`;
@@ -156,9 +156,9 @@ const INTERRUPT_GUIDE = `A new message from the user interrupts your chat turn s
  * dropping the work in hand.
  */
 export function midTurnNote(line: string): string {
-  return `[midna] A message from the user, sent while you were working on this — real user input, and it needs a reply:
+  return `[midna] A message from the user, sent while you were working on this — real user input:
 ${line}
-Don't drop what you're doing for it unless it says to. If it's quick to answer or urgent, answer it now with message_user, then carry on. Otherwise send them a one-line acknowledgment with message_user — you've seen it and will get to it once you've finished — finish the current work, then handle it; if it changes the work, change course. Your reply at the end answers whatever you haven't yet.`;
+It needs no message of its own. Carry on with what you're doing, and change course if it changes the work. Answer it in your one reply at the end of the turn, together with everything else. Only something truly urgent, that can't wait for the end of the turn, goes out now with message_user. Never send a one-line acknowledgment.`;
 }
 
 /**

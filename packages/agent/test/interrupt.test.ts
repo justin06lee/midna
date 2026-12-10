@@ -104,7 +104,9 @@ describe("the system prompt on the user's messages mid-turn", () => {
   test("a brain that takes them mid-turn hears it isn't stopped, and how to answer", () => {
     const p = systemPrompt(settings, env, { midTurn: true });
     expect(p).toContain("When the user writes while you're working on a chat turn, nothing is stopped");
-    expect(p).toContain("acknowledge it in one line with message_user");
+    expect(p).toContain("answer it in your one reply at the end of the turn");
+    expect(p).toContain("Never send a one-line acknowledgment");
+    expect(p).toContain("/queue");
     expect(p).toContain("/stop");
     expect(p).not.toContain("A new message from the user interrupts your chat turn");
   });

@@ -752,7 +752,7 @@ describe("midnad", () => {
     const heard: string[] = [];
     let more!: () => void;
     const arrived = new Promise<void>((r) => (more = r));
-    script = async (run, tools) => {
+    script = async (run) => {
       if (!run.prompt.includes("write the report")) return "ok";
       turns.push(run);
       // As Claude Code does: messages sent mid-turn come in on the session's input, and the turn reads them.
@@ -763,7 +763,6 @@ describe("midnad", () => {
       });
       run.onActivity?.("Bash", "render the report");
       await arrived;
-      await call(tools, "message_user", { text: "Seen — I'll add the Q3 numbers once the draft's done." });
       return "Report's done, with the Q3 numbers in.";
     };
     await client.send({ text: "write the report", client: "desktop" });
@@ -777,8 +776,9 @@ describe("midnad", () => {
     expect(heard.length).toBe(1);
     expect(heard[0]).toStartWith("[midna] A message from the user, sent while you were working on this — real user input");
     expect(heard[0]).toContain("via mobile] User: add the Q3 numbers too");
-    expect(heard[0]).toContain("one-line acknowledgment with message_user");
-    expect(outbox().slice(said).map((i) => i.text)).toEqual(["Seen — I'll add the Q3 numbers once the draft's done.", "Report's done, with the Q3 numbers in."]);
+    expect(heard[0]).toContain("Answer it in your one reply at the end of the turn");
+    expect(heard[0]).toContain("Never send a one-line acknowledgment");
+    expect(outbox().slice(said).map((i) => i.text)).toEqual(["Report's done, with the Q3 numbers in."]); // one reply for the turn
     expect(daemon.store.log.unseen("main").filter((m) => m.role === "user")).toEqual([]);
     const cut = daemon.store.db.query("SELECT COUNT(*) AS n FROM episodes WHERE brain_session = $s AND error IS NOT NULL").get({ s: `session-${runs.indexOf(turns[0]!) + 1}` }) as { n: number };
     expect(cut.n).toBe(0);
