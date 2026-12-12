@@ -20,7 +20,7 @@ import type { FocusLiftAsk, FocusReport, FocusRules, FocusRulesPatch, FocusState
 import type { Alarm, AlarmReport, AlarmSet, AlarmsState } from "./alarms.ts";
 import type { AskedPermission, PermissionAsk } from "./permissions.ts";
 import type { DayList, DayOrder, DayTask, DayTaskAdd, DayTaskPatch } from "./tasks.ts";
-import type { LocationHistory, LocationReceipt, LocationReport, LocationState, LocationToken, Place, PlacePatch, PlaceSave, SuggestionMutes, SuggestionsState } from "./location.ts";
+import type { LocationHistory, LocationTrack, LocationReceipt, LocationReport, LocationState, LocationToken, Place, PlacePatch, PlaceSave, SuggestionMutes, SuggestionsState } from "./location.ts";
 import type { AnswerApproval, Approval, DeviceCommandRecord, HandsDevice, HandsHello, HandsResult, HandsStateUpdate, HandsWelcome } from "./hands.ts";
 
 export const DEFAULT_PORT = 7717;
@@ -837,6 +837,10 @@ export class MidnaClient {
   /** The phone's fixes from `from` to `to` (ms), oldest first: the map's trail. After 0.13.18. */
   locationHistory(from: number, to: number, signal?: AbortSignal): Promise<LocationHistory> {
     return this.call("GET", `/v1/location/history?from=${from}&to=${to}`, undefined, signal);
+  }
+  /** Where the user went from `from` to `to`, cleaned for the map: lines with no bad fixes, spikes or jitter, and the stays. After 0.13.24 (older hosts answer 404). */
+  locationTrack(from: number, to: number, signal?: AbortSignal): Promise<LocationTrack> {
+    return this.call("GET", `/v1/location/track?from=${from}&to=${to}`, undefined, signal);
   }
   /** The kinds of suggestions midna makes from where the user is, which are muted, and the latest. After 0.13.18. */
   suggestions(signal?: AbortSignal): Promise<SuggestionsState> {
