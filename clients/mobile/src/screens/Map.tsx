@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Alert, Animated, AppState, Easing, Modal, Platform, Settings as RNSettings, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AppleMaps } from "expo-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { CATEGORY_LABEL, CATEGORY_RADIUS, PLACE_CATEGORIES, type LocationPoint, type LocationState, type Place, type PlaceCategory, type PlaceSave } from "@midna/protocol";
+import { CATEGORY_LABEL, CATEGORY_RADIUS, PLACE_CATEGORIES, type LocationState, type TrackPoint, type Place, type PlaceCategory, type PlaceSave } from "@midna/protocol";
 import { here } from "../location";
 import { preview } from "../preview";
 import { useTheme, type as face, type Theme } from "../theme";
@@ -36,7 +36,8 @@ export function MapScreen({ midna, head, foot }: { midna: Midna; head: number; f
   const map = useRef<AppleMaps.MapView>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [state, setState] = useState<LocationState | null>(null);
-  const [trail, setTrail] = useState<LocationPoint[]>([]);
+  /** Today's track: unbroken lines, cleaned by midna of bad fixes, spikes and jitter (one line of raw fixes from an older host). */
+  const [trail, setTrail] = useState<TrackPoint[][]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [placing, setPlacing] = useState<Placing | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -49,12 +50,15 @@ export function MapScreen({ midna, head, foot }: { midna: Midna; head: number; f
     const [all, now, day] = await Promise.all([
       midna.client.allPlaces().catch(() => null),
       midna.client.location().catch(() => null),
-      midna.client.locationHistory(start.getTime(), Date.now()).catch(() => null),
+      midna.client
+        .locationTrack(start.getTime(), Date.now())
+        .then((tr) => tr.segments)
+        .catch(() => midna.client.locationHistory(start.getTime(), Date.now()).then((h) => [h.points], () => null)),
     ]);
     if (all) setPlaces(all);
     if (all && askedPlace) setSelected((sel) => sel ?? all.find((p) => p.name === askedPlace)?.id ?? null);
     if (now) setState(now);
-    setTrail(day?.points ?? []);
+    setTrail(day ?? []);
     // The first look centres on the latest fix, else home, else Daejeon.
     setCamera((c) => {
       if (c) return c;
@@ -89,7 +93,7 @@ export function MapScreen({ midna, head, foot }: { midna: Midna; head: number; f
     [places, t],
   );
   const polylines = useMemo<AppleMaps.MapProps["polylines"]>(
-    () => (trail.length > 1 ? [{ id: "today", coordinates: trail.map((p) => ({ latitude: p.lat, longitude: p.lon })), color: t.accent, width: 4 }] : []),
+    () => trail.filter((line) => line.length > 1).map((line, i) => ({ id: `today-${i}`, coordinates: line.map((p) => ({ latitude: p.lat, longitude: p.lon })), color: t.accent, width: 4 })),
     [trail, t],
   );
   const circles = useMemo<AppleMaps.Circle[]>(

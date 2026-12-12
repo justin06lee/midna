@@ -168,6 +168,35 @@ const EARTH_M = 6_371_008.8;
 const rad = (d: number) => (d * Math.PI) / 180;
 
 /** Metres between two points, on a sphere (haversine): plenty for places a few hundred metres across. */
+/** A point the map draws a track through. */
+export interface TrackPoint {
+  at: number;
+  lat: number;
+  lon: number;
+}
+
+/** A while spent in one spot: the saved place's centre when it was in one. */
+export interface TrackStay {
+  lat: number;
+  lon: number;
+  from: number;
+  to: number;
+  placeId: number | null;
+  placeName: string | null;
+}
+
+/** Where the user went in a span, cleaned for the map (core/track.ts); the raw fixes stay as they came. After 0.13.24. */
+export interface LocationTrack {
+  from: number;
+  to: number;
+  /** Lines to draw, each one unbroken; none crosses a long gap. */
+  segments: TrackPoint[][];
+  stays: TrackStay[];
+  /** Raw fixes in the span, and how many were left out of the drawing, by why. */
+  raw: number;
+  dropped: { duplicates: number; inaccurate: number; jumps: number };
+}
+
 export function metresBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const dLat = rad(b.lat - a.lat);
   const dLon = rad(b.lon - a.lon);

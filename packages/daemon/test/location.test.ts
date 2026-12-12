@@ -252,6 +252,22 @@ describe("the map", () => {
     expect(h.points.every((p) => p.at >= to - 6 * 60 * MIN)).toBe(true);
   });
 
+  test("the track: the same span cleaned for drawing, while the raw fixes stay as they came", async () => {
+    const to = Date.now();
+    const from = to - 6 * 60 * MIN;
+    // A fix a kilometre off, as a "significant change" one can be.
+    await phone.reportLocation({ fixes: [fix({ lat: HOME.lat + 0.008, lon: HOME.lon }, to - 30_000, { accuracy: 1400 })] });
+    const raw = await phone.locationHistory(from, to);
+    const track = await phone.locationTrack(from, to);
+    expect(track).toMatchObject({ from, to, raw: raw.total });
+    expect(track.dropped.inaccurate).toBeGreaterThanOrEqual(1);
+    expect(raw.points.some((p) => p.accuracy === 1400)).toBe(true);
+    const drawn = track.segments.flat();
+    expect(drawn.every((v) => Math.abs(v.lat - HOME.lat) < 0.005)).toBe(true);
+    // Bridges don't see it, as they don't see the fixes.
+    expect(await fetch(`${daemon.url}/v1/location/track`).then((r) => r.status)).toBe(401);
+  });
+
   test("suggestion kinds are muted from the app, and suggest keeps to the mutes and the limits", async () => {
     const view = await phone.suggestions();
     expect(view.kinds.map((k) => k.kind)).toEqual(["prayer", "errand", "leave_now", "nearby", "other"]);

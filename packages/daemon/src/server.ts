@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { timingSafeEqual } from "node:crypto";
 import { arch, hostname, platform } from "node:os";
-import { HOUR, MAIN, DAY, dayOf, fmt, fromLocal, type Device, type DreamRecord, type Store } from "@midna/core";
+import { HOUR, MAIN, DAY, dayOf, fmt, fromLocal, trackOf, type Device, type DreamRecord, type Store } from "@midna/core";
 import { QUEUE_PREFIX, type NearbySearch, accountEmails, brainModels, checkModel, handleLedgerMcp, handleMcp, LedgerError, ledgerReader, handleVaultMcp, installedBrains, type Assistant, type JobsHandle } from "@midna/agent";
 import {
   Account,
@@ -23,6 +23,7 @@ import {
   DayTaskAdd,
   DayTaskPatch,
   type LocationHistory,
+  type LocationTrack,
   MAX_ATTACHMENT_BYTES,
   MAX_EVENT_DATA_BYTES,
   PairRequest,
@@ -650,6 +651,16 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     if (from > to) return c.json({ error: "from is after to" }, 400);
     const limit = Math.min(5000, Math.max(1, Number(c.req.query("limit")) || 2000));
     return c.json({ from, to, total: store.location.count(from, to), points: store.location.history(from, to, limit) } satisfies LocationHistory);
+  });
+
+  /** The same span cleaned for drawing (core/track.ts): what the map's trail shows. The raw fixes are untouched. */
+  app.get("/v1/location/track", (c) => {
+    const refused = locationViewer(c);
+    if (refused) return refused;
+    const to = Number(c.req.query("to")) || Date.now();
+    const from = Number(c.req.query("from")) || to - DAY;
+    if (from > to) return c.json({ error: "from is after to" }, 400);
+    return c.json(trackOf(store.location.history(from, to, 20_000), store.location.allPlaces(), { from, to }) satisfies LocationTrack);
   });
 
   // ── the day's task list (docs/tasks.md): ticked from chat, the Today tab or by midna ──

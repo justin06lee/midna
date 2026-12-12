@@ -5,6 +5,7 @@ export { Devices, type Device } from "./devices.ts";
 export { Hands, SUMMARY_MAX, type HandsRecord, type HandsSnapshot } from "./hands.ts";
 export { Inbound, type InboundEvent } from "./inbound.ts";
 export { Location, type PlaceFields } from "./location.ts";
+export { GAP_MS, MAX_ACCURACY_M, MAX_SPEED_MPS, STAY_MIN_MS, STAY_RADIUS_M, goodFixes, trackOf } from "./track.ts";
 export { Evidence, HARD_AT, strengthOf, type FactSupport, type Strength, type TurnedDown } from "./evidence.ts";
 export { Suggestions, ERRAND_NEAR_M, ERRAND_AGAIN_MS, type Candidate } from "./suggestions.ts";
 export { Alarms, nextRing } from "./alarms.ts";
