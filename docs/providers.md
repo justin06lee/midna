@@ -90,6 +90,13 @@ Codex's own web search may need turning on in `~/.codex/config.toml`; check it o
 
 midna takes yagami from the sibling checkout (`file:../../../yagami`). The release has to be built against yagami `5363b44` or later, which adds `UsageLimitError` and the per-server tool timeout. Without it, a capped Codex turn looks like an ordinary failure and long tool calls time out after 60 seconds.
 
+Gemini through Antigravity (0.13.26) needs yagami `1b64ffb` or later (the `antigravity` preset, `turn()`, agent-only use); a host built against an older yagami doesn't list `antigravity` at all. `bun install` copies the checkout as it is, built, so on the host update yagami first:
+
+```sh
+cd ~/work/yagami && git pull --ff-only && bun install && bun run build
+cd ~/work/midna && git pull --ff-only && bun install --force && make update
+```
+
 ## Not tested yet
 
 - No live Codex turn through midna: Codex isn't signed in where midna runs, and the Mac's Codex wasn't used, so as not to spend Justin's ChatGPT plan.
