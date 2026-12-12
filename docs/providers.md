@@ -1,6 +1,6 @@
-# Claude, Codex, and falling back when one is capped
+# Providers: Claude, Codex, Gemini, any agent CLI, and falling back when one is capped
 
-midna thinks with one model at a time: the `model` setting, a yagami model ref such as `claude:opus` (the default), `codex` or `codex:<model>`. The `fallback` setting is an ordered list of models to think with while the main one's provider is at its usage limit. With it, midna keeps working through a Claude cap on Justin's ChatGPT plan (Codex) and goes back to Claude when the limit resets.
+midna thinks with one model at a time: the `model` setting, a yagami model ref such as `claude:opus` (the default), `codex`, `codex:<model>` or `antigravity:gemini-4-neon`. The `fallback` setting is an ordered list of models to think with while the main one's provider is at its usage limit. With it, midna keeps working through a Claude cap on Justin's ChatGPT plan (Codex) and goes back to Claude when the limit resets.
 
 This is option B of [providers-plan.md](providers-plan.md), built for 0.12.
 
@@ -29,9 +29,51 @@ The list is built the same way in both apps (`packages/protocol/src/models.ts`) 
   - A chat gets a reply saying when midna will answer, and midna answers a minute after the first reset.
   - Wakeups wait until then instead of failing, so nothing scheduled is lost.
   - The brain check doesn't spend what's left of a limit.
-- **Background jobs.** A `job_start` with a prompt runs `codex exec` while midna thinks with Codex, and `claude -p` otherwise. A job that names a model whose provider is capped runs on the model thinking now.
+- **Background jobs.** A `job_start` with a prompt runs `codex exec` while midna thinks with Codex, `agy -p` while it thinks with Antigravity, and `claude -p` otherwise. A job that names a model whose provider is capped runs on the model thinking now.
 - **Long tool calls.** Under Codex, midna's tools get 15 minutes per call, as under Claude, not Codex's 60-second default. A `device_shell` that waits for the user's yes would otherwise time out.
 - **Spend.** A ChatGPT plan has no price per turn. Codex turns count as turns with no price (`SpendDay.unpriced`), and `midna status` says how many of today's had none.
+
+## Gemini (Google AI Ultra) through Antigravity
+
+**Gemini 4 Neon** is the model Justin calls "Gemini neon": Google's Gemini 4 model between Hydrogen (fast) and Carbon (the strongest, Ultra only), on the Google AI Pro and Ultra plans since November 18, 2026. Its home for an agent is **Google Antigravity's CLI, `agy`**, signed in with the Google account that has the plan. yagami knows it as the `antigravity` provider (ACP, `agy acp`), so in midna it is:
+
+```sh
+midna model antigravity:gemini-4-neon                       # think with Gemini 4 Neon
+midna model antigravity:gemini-4-carbon                     # Carbon (Ultra)
+midna model claude:opus --fallback antigravity:gemini-4-neon # Claude, and Gemini while Claude is capped
+```
+
+`antigravity` alone runs Antigravity's own default, which is Neon today. The apps' model pickers list Antigravity's models under "Antigravity", from `agy` itself.
+
+It is a provider like Codex: midna's tools over MCP (HTTP), its system prompt, sessions resumed per conversation, ask and autonomous modes, interrupts and prompt jobs all work. What differs:
+
+- **Agent use only.** Antigravity's terms allow it as an agent (a session or a one-shot task), never as a raw model API. midna only ever runs it as an agent. The brain check (`midna doctor --live`, the apps' brain banner) runs its tiny turn as a one-shot agent task (`yagami.turn`), which every provider takes.
+- **Tool calls.** Antigravity calls every MCP tool through one tool of its own, `call_mcp_tool { ServerName, ToolName, Arguments }`, and its permission asks don't name the server. midna reads the server from those arguments, so ask mode lets midna's and kog's tools through, as on Claude. The app's working line shows midna's tool (`goal_save`), not the wrapper. Antigravity also reads each tool's schema file before it first calls the tool; the working line leaves those reads out.
+- **A message mid-turn** interrupts the turn, as on Codex: only Claude Code takes a message into the running turn.
+- **Prompt jobs** run `agy --output-format text --model <model> --dangerously-skip-permissions -p "<prompt>" > result.md`. `agy` takes the prompt only on its command line, so a prompt over 100 kB is refused (Linux allows 128 KiB in one argument); a long brief goes in a file the prompt points to.
+- **Spend.** Antigravity reports no price, so its turns count as unpriced, like Codex's.
+- **Usage limits.** Not seen yet. If yagami reports Antigravity's quota as a usage limit, the fallback works as for Codex; if it reports it as a plain failure, the turn fails with the message.
+
+### Setting it up on the Jetson (Justin, about 5 minutes)
+
+As the user midna's service runs as:
+
+1. Install the CLI: `curl -fsSL https://antigravity.google/cli/install.sh | bash`. Check `agy --version` is on the service's PATH (`~/.local/bin` or wherever the installer puts it); `midna doctor` lists the brains it can see.
+2. Sign in: run `agy` once and sign in with the Google account that has AI Ultra. The Jetson has no browser: open the link it prints on your phone, or run `agy login` over SSH.
+3. Check it: `midna doctor --live antigravity:gemini-4-neon` runs one tiny real turn.
+4. Switch: `midna model antigravity:gemini-4-neon`, or pick Gemini 4 Neon under Antigravity in either app.
+
+The Gemini CLI (`gemini`, the `gemini` provider) is the other way to Gemini. It also works as a brain through yagami, untried here; a Google AI Ultra sign-in there gets the Gemini CLI's own models. Prompt jobs don't run on it yet.
+
+## Any other agent CLI
+
+The brain is any provider yagami knows (`bun ../yagami/dist/cli.js models` lists those installed and their models): OpenCode, Copilot, Cursor, Grok, Kimi, Qwen and others. midna runs each the same way, through yagami's provider-neutral session, so adding one is installing its CLI on the host, signing in, and `midna model <provider>:<model>`. No new service and no code in midna: the apps list its models from the CLI, `midna doctor --live <ref>` checks it, and ask mode reads its tool calls as above.
+
+What a new provider may need in midna's code, found by trying it with `bun run smoke <provider>:<model>` (one real turn that must save a goal and a memory with midna's tools):
+
+- **Prompt jobs**: one line in `PROMPT_CLI` and its command in `packages/daemon/src/jobs.ts`, when the CLI has a non-interactive mode.
+- **How it wraps MCP calls**, if not as Claude, Codex or Antigravity do (`wrappedMcpCall` in `packages/agent/src/brain.ts`).
+- **A short name** for the apps' picker (`SHORT` in `packages/protocol/src/models.ts`); without one the group shows yagami's label.
 
 ## Setting up Codex on the Jetson (Justin, about 5 minutes)
 

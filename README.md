@@ -13,7 +13,7 @@
 
 midna runs continuously on one computer you own (the *host*), keeps track of your life in a SQLite database, and reaches you on your phone and computers. It is not a chatbot that waits for questions: it holds your objectives, schedules its own follow-ups, sends a morning brief and an evening review, tracks what you promised people and what they promised you, and pushes back when a new commitment would crowd out what you said matters.
 
-The brain is whichever agent CLI you pick, through [yagami](../yagami): Claude Code by default, or Codex, Gemini CLI, OpenCode and any other ACP agent. The brain has the run of the host and midna's own tools over MCP.
+The brain is whichever agent CLI you pick, through [yagami](../yagami): Claude Code by default, or Codex, Gemini through Google Antigravity (`antigravity:gemini-4-neon`), OpenCode and any other ACP agent. The brain has the run of the host and midna's own tools over MCP.
 
 ## Status
 
@@ -80,12 +80,13 @@ midna send "remind me to call mom at 6pm"
 midna status                # also what thinking cost, today and each of the last 7 days
 midna mode ask              # ask before acting; `midna mode autonomous` to undo
 midna model codex:gpt-5.6-sol
+midna model antigravity:gemini-4-neon      # Gemini 4 Neon on a Google AI Pro/Ultra plan
 midna model claude:opus --fallback codex   # Codex while Claude is at its usage limit
 midna account personal      # think as the personal Claude account; `midna account work` to go back
 midna account --fallback on # a capped account carries on with the other one (off by default)
 ```
 
-With a fallback, a usage limit doesn't stop midna: it thinks with the next model until the limit resets, tells you once, and goes back. Without one, wakeups wait for the reset and a chat says when midna will answer. See [docs/providers.md](docs/providers.md), including the Codex sign-in. Claude runs as one of two accounts, work (Claude Code's own `~/.claude`) or personal (`~/.claude-personal`); prompt jobs can pick theirs, and `midna status` tells spend per account. See [docs/accounts.md](docs/accounts.md).
+With a fallback, a usage limit doesn't stop midna: it thinks with the next model until the limit resets, tells you once, and goes back. Without one, wakeups wait for the reset and a chat says when midna will answer. See [docs/providers.md](docs/providers.md), including the Codex and Antigravity sign-ins. Claude runs as one of two accounts, work (Claude Code's own `~/.claude`) or personal (`~/.claude-personal`); prompt jobs can pick theirs, and `midna status` tells spend per account. See [docs/accounts.md](docs/accounts.md).
 
 A message you send while midna is working doesn't stop it: it reaches the turn in progress, and midna answers at once if it's quick or urgent, or says it's seen it, finishes, then gets to it. A message that says to stop ("stop", "cancel that", "hold on") or starts with `/stop` interrupts instead, and the turn after picks up with what it was in the middle of. Start a message with `/queue` to have it wait for the current turn. Brains other than Claude can't take a message mid-turn, so for them every message interrupts, as before. See [docs/messages-mid-turn.md](docs/messages-mid-turn.md).
 

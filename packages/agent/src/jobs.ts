@@ -19,9 +19,9 @@ export interface JobStart {
   label: string;
   /** A bash command; or */
   command?: string;
-  /** a task for a fresh agent run (`claude -p`, or `codex exec` while midna thinks with Codex), whose answer goes to the result file. */
+  /** a task for a fresh agent run (`claude -p`, `codex exec` while midna thinks with Codex, `agy -p` with Antigravity), whose answer goes to the result file. */
   prompt?: string;
-  /** For a prompt: the model, bare for the harness midna thinks with or "codex:…" for another; by default the one midna thinks with now. */
+  /** For a prompt: the model, bare for the harness midna thinks with or "codex:…" / "antigravity:…" for another; by default the one midna thinks with now. */
   model?: string;
   /** For a prompt run by Claude: the account it runs as; by default the account setting's. */
   account?: Account;
