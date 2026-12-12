@@ -74,6 +74,8 @@ export async function checkBrainLive(model: string, account?: Account): Promise<
     const configDir = account && resolveModel(model).provider === "claude" ? claudeConfigDir(account) : undefined;
     const host = loadHostEngineConfig();
     const yagami = configDir ? new Yagami({ ...host, providerConfig: { ...host.providerConfig, claude: { ...host.providerConfig?.claude, configDir } } }) : new Yagami();
+    // A midna built against a stale ../yagami (scripts/yagami-check.ts stops that build) says so, not "turn is not a function".
+    if (typeof yagami.turn !== "function") return { ok: false, model, reason: "unusable", message: "this midna was built against a yagami older than 0.18.0 (no turn()); update ../yagami, bun install --force, and make update" };
     await yagami.turn({ model, text: "Reply with the single word: ok" });
     return { ok: true, model };
   } catch (err) {

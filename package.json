@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p clients/desktop --noEmit && bun run --cwd clients/mobile typecheck",
     "test": "bun test",
     "boundaries": "bun scripts/check-boundaries.ts",
-    "check": "bun run typecheck && bun run boundaries && bun test",
+    "check": "bun scripts/yagami-check.ts && bun run typecheck && bun run boundaries && bun test",
     "dev": "bun clients/cli/src/main.ts serve",
     "build": "bun scripts/build.ts",
     "smoke": "bun scripts/smoke.ts",
