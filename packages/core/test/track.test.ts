@@ -40,6 +40,15 @@ describe("the fixes worth drawing", () => {
     expect(fixes.map((f) => f.id)).toEqual([raw[0]!.id, raw[2]!.id, raw[5]!.id]);
   });
 
+  test("a wrong fix that claims to be accurate doesn't make the good ones after it look like jumps", () => {
+    // Two kilometres off at 10 m accuracy, then home every 10 seconds for five minutes.
+    const wrong = fix(T0, off(2_000, 0), 10);
+    const good = Array.from({ length: 30 }, (_, k) => fix(T0 + (k + 1) * 10_000, off(k % 2 ? 3 : -3, 0), 10));
+    const { fixes, dropped } = goodFixes([wrong, ...good]);
+    expect(fixes.map((f) => f.id)).toEqual(good.map((f) => f.id));
+    expect(dropped.jumps).toBe(1);
+  });
+
   test("out and straight back is a spike, even at walking scale; a real walk away is kept", () => {
     const out = [fix(T0, off(0, 0)), fix(T0 + MIN, off(60, 0)), fix(T0 + 2 * MIN, off(2, 0))];
     expect(goodFixes(out).fixes.map((f) => f.id)).toEqual([out[0]!.id, out[2]!.id]);
@@ -99,6 +108,27 @@ describe("the track", () => {
     const t = trackOf(still, places, span);
     expect(t.stays.map((s) => s.placeName)).toEqual(["Home"]);
     expect(t.segments).toHaveLength(1);
+  });
+
+  test("a watched place is a stay from the phone's arrive to its leave, though indoors it sends almost nothing", () => {
+    const GYM = off(-330, 50);
+    const gym = { id: 3, name: "Gym", ...GYM, radius: 50 } as Place;
+    const at = (where: { lat: number; lon: number }, t: number, source: LocationPoint["source"] = "precise") => ({ ...fix(t, where, 8, source), place_id: source === "precise" ? null : 3 }) as LocationPoint;
+    // As on Dec 8: the arrive fires 69 m out, one fix inside, then nothing until the leave 154 m off, an hour and a half later.
+    const day = [
+      at(off(-150, 40), T0),
+      at(off(-260, 50), T0 + 3 * MIN),
+      at(off(69, 0, GYM), T0 + 5 * MIN, "arrive"),
+      at(off(30, 0, GYM), T0 + 5 * MIN + 5_000),
+      at(off(154, 0, GYM), T0 + 91 * MIN, "leave"),
+      at(off(200, 0, GYM), T0 + 92 * MIN),
+    ];
+    const tr = trackOf(day, [...places, gym], span);
+    expect(tr.stays.map((x) => [x.placeName, (x.to - x.from) / MIN])).toEqual([["Gym", 86]]);
+    expect(tr.stays[0]).toMatchObject({ lat: GYM.lat, lon: GYM.lon });
+    // Under five minutes between arrive and leave is passing by.
+    const passing = [at(GYM, T0, "arrive"), at(GYM, T0 + 3 * MIN, "leave")];
+    expect(trackOf(passing, [gym], span).stays).toEqual([]);
   });
 
   test("a stay away from any place is its own spot", () => {

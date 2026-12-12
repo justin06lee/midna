@@ -36,13 +36,13 @@ Migration 14 (sources `precise` and `requested`: migration 16): `location_points
 The fixes are kept exactly as the phone sent them. What the Map tab draws is cleaned on the server (`packages/core/src/track.ts`, `GET /v1/location/track?from=&to=`); `GET /v1/location/history` still returns the raw fixes.
 
 1. **One fix per moment.** Fixes at the same instant (a geofence's arrive or leave beside the fix behind it) keep the most accurate.
-2. **Poor fixes are left out:** accuracy worse than 50 m, or a fix that could only be reached faster than 45 m/s (about 160 km/h). A "significant change" fix can be off by more than a kilometre; on Dec 12 one drew a spike 800 m north of home and back.
+2. **Poor fixes are left out:** accuracy worse than 50 m, or a fix that could only be reached faster than 45 m/s (about 160 km/h). The speed is measured from the last fix kept; when a fix is too fast from it but in step with the next one, the kept one was the wrong one and goes instead (a bad fix can claim to be accurate). A "significant change" fix can be off by more than a kilometre; on Dec 12 one drew a spike 800 m north of home and back.
 3. **Spikes are left out.** A fix more than 30 m from both its neighbours, while they are close to each other within 10 minutes, is out and straight back.
-4. **Stays become one point.** Five minutes or more inside a saved place's circle is the place: its centre, however the fixes wander inside it. Five minutes or more within 40 m of one spot elsewhere is that spot.
+4. **Stays become one point.** A watched place is a stay from the phone's arrive to its leave, five minutes or more, even with no fixes in between: indoors the phone sends almost nothing (Dec 8: two fixes in an hour and a half at the gym). Fixes during the visit within 100 m of the circle are part of it. Otherwise, five minutes or more inside a saved place's circle is the place: its centre, however the fixes wander inside it. Five minutes or more within 40 m of one spot elsewhere is that spot.
 5. **Gaps are not drawn across.** Over 15 minutes without fixes, ending more than 100 m away, starts a new line.
 6. **Jitter is smoothed.** A moving fix is averaged with two neighbours each side, the more accurate counting more, and points closer than 8 m to the last one are left out.
 
-The answer has the lines (`segments`), the stays, the raw count, and how many fixes were left out and why. Against Dec 12's 220 fixes: 9 were left out (4 inaccurate, 3 spikes or jumps, 2 duplicates). Three stays came out: home 00:14–12:13, the PC방 12:33–14:29, and home from 14:46. The drawn path is 1.5 km where the raw fixes zigzag 4.5 km. An app older than 0.13.24's falls back to drawing the raw fixes.
+The answer has the lines (`segments`), the stays, the raw count, and how many fixes were left out and why. Against Dec 12's 220 fixes: 9 were left out (4 inaccurate, 3 spikes or jumps, 2 duplicates). Stays came out at home through the morning, the PC방 12:33–14:29, a five-minute stop at the gym at 14:39, and home from 14:46. The gym evenings of Dec 8, 9 and 11 come out as stays too: 17:54–19:20, 18:02–19:15 and 18:26–22:28. The drawn path is 1.5 km where the raw fixes zigzag 4.5 km. An app older than 0.13.24's falls back to drawing the raw fixes.
 
 ## Places
 

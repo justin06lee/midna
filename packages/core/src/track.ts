@@ -10,7 +10,8 @@ import { metresBetween, placeAt, type LocationPoint, type LocationTrack, type Pl
  *    can be off by a kilometre), or reached faster than MAX_SPEED_MPS.
  * 3. Spikes out: a fix far from both its neighbours while they are close
  *    to each other, within minutes: the line out and straight back.
- * 4. Stays: STAY_MIN_MS or more inside a saved place's circle, or within
+ * 4. Stays: a watched place from the phone's arrive to its leave (indoors
+ *    it sends few fixes), STAY_MIN_MS or more inside a saved place's circle, or within
  *    STAY_RADIUS_M of one spot elsewhere, becomes one point: the place's
  *    centre, or the spot's.
  * 5. Gaps: no line across GAP_MS without fixes, unless it ends where it
@@ -51,10 +52,22 @@ export function goodFixes<F extends Fix>(raw: F[]): { fixes: F[]; dropped: Locat
   }
   const fine = once.filter((f) => acc(f) <= MAX_ACCURACY_M);
   dropped.inaccurate = once.length - fine.length;
+  const tooFast = (a: Fix, b: Fix) => metresBetween(a, b) / Math.max(1, (b.at - a.at) / 1000) > MAX_SPEED_MPS;
   let kept: F[] = [];
-  for (const f of fine) {
+  for (let i = 0; i < fine.length; i++) {
+    const f = fine[i]!;
+    // Too fast from the last one kept, but in step with the next: the last one kept was the wrong one (it can claim to be accurate).
+    while (kept.length && tooFast(kept.at(-1)!, f)) {
+      const next = fine[i + 1];
+      if (next && !tooFast(f, next) && tooFast(kept.at(-1)!, next)) {
+        kept.pop();
+        dropped.jumps++;
+        continue;
+      }
+      break;
+    }
     const last = kept.at(-1);
-    if (last && metresBetween(last, f) / Math.max(1, (f.at - last.at) / 1000) > MAX_SPEED_MPS) {
+    if (last && tooFast(last, f)) {
       dropped.jumps++;
       continue;
     }
@@ -135,9 +148,50 @@ function smooth(fs: Fix[]): TrackPoint[] {
 }
 
 /** The track for the map: lines to draw (none across a gap) and the stays along them. */
+/** How far outside a watched place's circle a fix during its visit still counts as there: indoors, fixes stray. */
+const VISIT_SLACK_M = 100;
+
+/**
+ * The phone's own word on watched places: from an arrive to the leave that
+ * follows it, it was there, even when it sent no fix in between (indoors it
+ * hardly does: on Dec 8 two fixes in an hour and a half at the gym).
+ */
+export function visitsOf(raw: LocationPoint[], places: Place[]): TrackStay[] {
+  const byId = new Map(places.map((p) => [p.id, p]));
+  const events = raw.filter((p) => (p.source === "arrive" || p.source === "leave") && p.place_id !== null && byId.has(p.place_id)).sort((a, b) => a.at - b.at);
+  const out: TrackStay[] = [];
+  const open = new Map<number, number>();
+  for (const e of events) {
+    if (e.source === "arrive") {
+      if (!open.has(e.place_id!)) open.set(e.place_id!, e.at);
+      continue;
+    }
+    const from = open.get(e.place_id!);
+    if (from === undefined) continue;
+    open.delete(e.place_id!);
+    const p = byId.get(e.place_id!)!;
+    if (e.at - from >= STAY_MIN_MS) out.push({ lat: p.lat, lon: p.lon, from, to: e.at, placeId: p.id, placeName: p.name });
+  }
+  return out;
+}
+
 export function trackOf(raw: LocationPoint[], places: Place[], span: { from: number; to: number }): LocationTrack {
-  const { fixes, dropped } = goodFixes(raw);
-  const parts = runs(fixes, places);
+  const { fixes: good, dropped } = goodFixes(raw);
+  // A visit takes in its own fixes (near the place, during it); the rest are read for stays and the way between.
+  const visits = visitsOf(raw, places);
+  const byId = new Map(places.map((p) => [p.id, p]));
+  const fixes = good.filter((f) => !visits.some((v) => f.at >= v.from && f.at <= v.to && metresBetween(v, f) <= byId.get(v.placeId!)!.radius + VISIT_SLACK_M));
+  const parts: Run[] = [...runs(fixes, places), ...visits.map((stay) => ({ stay }))].sort((a, b) => ("stay" in a ? a.stay.from : a.fix.at) - ("stay" in b ? b.stay.from : b.fix.at));
+  // The same place twice in a row (a visit and the fixes beside it): one stay.
+  for (let k = parts.length - 1; k > 0; k--) {
+    const a = parts[k - 1]!;
+    const b = parts[k]!;
+    if ("stay" in a && "stay" in b && a.stay.placeId !== null && a.stay.placeId === b.stay.placeId) {
+      a.stay.from = Math.min(a.stay.from, b.stay.from);
+      a.stay.to = Math.max(a.stay.to, b.stay.to);
+      parts.splice(k, 1);
+    }
+  }
   const stays = parts.flatMap((r) => ("stay" in r ? [r.stay] : []));
   // The vertices in order: a stay is where its line arrives and where it leaves; moving fixes are smoothed in their stretch.
   const vertices: TrackPoint[] = [];
