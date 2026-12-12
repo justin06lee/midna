@@ -42,7 +42,7 @@ export interface DaemonOptions {
   approvalMs?: number;
   handsGraceMs?: number;
   /** How jobs are launched, and how often they're looked at; tests set both. */
-  jobs?: { launcher?: "systemd" | "setsid"; pollMs?: number; claudeBin?: string | null; codexBin?: string | null };
+  jobs?: { launcher?: "systemd" | "setsid"; pollMs?: number; claudeBin?: string | null; codexBin?: string | null; agyBin?: string | null };
   /** Stands in for Apple's push service in tests. */
   apnsTransport?: ApnsTransport;
   /** How long one wait on the Mac's chat.db lasts, in seconds; tests make it short. */

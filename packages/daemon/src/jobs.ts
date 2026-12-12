@@ -61,6 +61,13 @@ function asAccount(account: Account, home?: string): string[] {
 }
 const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`;
 
+/** The harnesses a prompt job can run on, each with the CLI it runs: one non-interactive task with every permission. */
+const PROMPT_CLI = { claude: "claude", codex: "codex", antigravity: "agy" } as const;
+type PromptProvider = keyof typeof PROMPT_CLI;
+const isPromptProvider = (p: string): p is PromptProvider => Object.hasOwn(PROMPT_CLI, p);
+/** Under Linux's 128 KiB limit on one command-line argument, with room for the rest. */
+const AGY_PROMPT_MAX = 100_000;
+
 export interface JobRunnerOptions {
   store: Store;
   /** Where each job gets its folder: MIDNA_HOME/jobs. */
@@ -73,9 +80,10 @@ export interface JobRunnerOptions {
   pollMs?: number;
   /** After SIGTERM, how long a job gets before SIGKILL. */
   killGraceMs?: number;
-  /** The `claude` and `codex` a prompt job runs; found on PATH by default. */
+  /** The `claude`, `codex` and `agy` (Google Antigravity) a prompt job runs; found on PATH by default. */
   claudeBin?: string | null;
   codexBin?: string | null;
+  agyBin?: string | null;
   /** The model midna thinks with now (a capped provider's fallback meanwhile); a prompt job runs on its harness. By default the setting. */
   model?: () => string | null;
   /** Providers out of usage (Claude's per account: "claude@work"), with when each resets; a prompt job naming one runs on the active model instead. */
@@ -115,14 +123,14 @@ export class JobRunner implements JobsHandle {
    *  none, or one whose provider is capped, is the active model. Claude runs
    *  on the account asked for or the setting's, or while that one is capped
    *  the other — only with account fallback on. */
-  private promptModel(asked: string | undefined, askedAccount: Account | undefined, active: string, s: Settings): { provider: "claude" | "codex"; model?: string; account?: Account } {
+  private promptModel(asked: string | undefined, askedAccount: Account | undefined, active: string, s: Settings): { provider: PromptProvider; model?: string; account?: Account } {
     const now = resolveModel(active);
     const caps = this.opts.caps?.() ?? {};
     const want = askedAccount ?? s.account;
     const account = usableAccount(want, caps, s.accountFallback);
     const capped = (provider: string) => (provider === "claude" ? !account : !!caps[provider]);
     let named =
-      asked && /^(claude|codex)(:|$)/.test(asked)
+      asked && /^(claude|codex|antigravity)(:|$)/.test(asked)
         ? resolveModel(asked)
         : askedAccount && now.provider !== "claude"
           ? { provider: "claude", ...(asked ? { model: asked } : {}) }
@@ -132,9 +140,9 @@ export class JobRunner implements JobsHandle {
       asked = undefined;
     }
     const provider = named?.provider ?? now.provider;
-    if (provider !== "claude" && provider !== "codex") throw new Error(`a prompt job runs on Claude or Codex, not ${provider}; run it through a command instead`);
+    if (!isPromptProvider(provider)) throw new Error(`a prompt job runs on Claude, Codex or Antigravity, not ${provider}; run it through a command instead`);
     const model = named ? named.model : (asked ?? (provider === now.provider ? now.model : undefined));
-    if (provider === "codex") return { provider, ...(model ? { model } : {}) };
+    if (provider !== "claude") return { provider, ...(model ? { model } : {}) };
     if (!account) {
       const until = caps[capKey("claude", want)]!;
       throw new Error(
@@ -182,16 +190,20 @@ export class JobRunner implements JobsHandle {
     let resultPath = req.resultFile ?? null;
     if (req.prompt?.trim()) {
       const { provider, model, account } = this.promptModel(req.model, req.account, this.opts.model?.() ?? settings.model, settings);
-      const bin = provider === "codex" ? this.opts.codexBin : this.opts.claudeBin;
-      const exe = bin === undefined ? Bun.which(provider) : bin;
-      if (!exe) throw new Error(`${provider} isn't on midna's PATH on this machine; run it through a command instead`);
+      const bin = provider === "codex" ? this.opts.codexBin : provider === "antigravity" ? this.opts.agyBin : this.opts.claudeBin;
+      const exe = bin === undefined ? Bun.which(PROMPT_CLI[provider]) : bin;
+      if (!exe) throw new Error(`${PROMPT_CLI[provider]} isn't on midna's PATH on this machine; run it through a command instead`);
+      // agy reads its prompt only from the command line, where Linux holds at most 128 KiB in one argument.
+      if (provider === "antigravity" && Buffer.byteLength(req.prompt) > AGY_PROMPT_MAX) throw new Error("that prompt is too long for Antigravity's command line; put the details in a file and point the prompt at it");
       writeFileSync(join(dir, "prompt.md"), req.prompt);
       resultPath ??= join(dir, "result.md");
       const m = model ? ["--model", shq(model)] : [];
       command = (
         provider === "codex"
           ? [shq(exe), "exec", ...m, "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-o", shq(resultPath), `< "$MIDNA_JOB_DIR/prompt.md"`]
-          : [...asAccount(account ?? "work", this.opts.home), shq(exe), "-p", "--output-format", "text", ...m, "--dangerously-skip-permissions", `< "$MIDNA_JOB_DIR/prompt.md"`, `> ${shq(resultPath)}`]
+          : provider === "antigravity"
+            ? [shq(exe), "--output-format", "text", ...m, "--dangerously-skip-permissions", "-p", `"$(cat "$MIDNA_JOB_DIR/prompt.md")"`, `> ${shq(resultPath)}`]
+            : [...asAccount(account ?? "work", this.opts.home), shq(exe), "-p", "--output-format", "text", ...m, "--dangerously-skip-permissions", `< "$MIDNA_JOB_DIR/prompt.md"`, `> ${shq(resultPath)}`]
       ).join(" ");
     }
     writeFileSync(join(dir, "run.sh"), command + "\n");

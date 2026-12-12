@@ -59,7 +59,9 @@ export function brainProblem(err: unknown): BrainProblem | null {
 /**
  * One tiny real turn through the brain the user picked: the only way to know
  * the CLI is not just installed but signed in. Costs a few tokens. For
- * Claude, on `account` (work when left out).
+ * Claude, on `account` (work when left out). It is an agent task
+ * (`yagami.turn`), not a model-API call: an agent-only harness such as
+ * Google Antigravity takes the one and refuses the other.
  */
 export async function checkBrainLive(model: string, account?: Account): Promise<BrainCheck> {
   const problem = checkModel(model);
@@ -72,7 +74,7 @@ export async function checkBrainLive(model: string, account?: Account): Promise<
     const configDir = account && resolveModel(model).provider === "claude" ? claudeConfigDir(account) : undefined;
     const host = loadHostEngineConfig();
     const yagami = configDir ? new Yagami({ ...host, providerConfig: { ...host.providerConfig, claude: { ...host.providerConfig?.claude, configDir } } }) : new Yagami();
-    await yagami.messages.create({ model, max_tokens: 16, messages: [{ role: "user", content: "Reply with the single word: ok" }] });
+    await yagami.turn({ model, text: "Reply with the single word: ok" });
     return { ok: true, model };
   } catch (err) {
     const p = brainProblem(err);

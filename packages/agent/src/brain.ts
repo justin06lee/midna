@@ -25,7 +25,7 @@ import { HERMES, hermesBrain, hermesProblem, isHermes, type TurnFile } from "./h
 export interface BrainRun {
   prompt: string;
   systemPrompt: string;
-  /** yagami model ref: "claude:opus", "opus", "codex:gpt-5.6-sol", "gemini", … */
+  /** yagami model ref: "claude:opus", "opus", "codex:gpt-5.6-sol", "antigravity:gemini-4-neon", … */
   model: string;
   /** The Claude account Claude Code runs as; other harnesses have none. Work when left out. */
   account?: Account;
@@ -240,6 +240,39 @@ const NOTICE_GRACE = 30_000;
 /** After a turn that left a mid-turn message untaken, how long to wait for the turn that takes it to start. */
 const STEER_GRACE = 120_000;
 
+/**
+ * The MCP server and tool behind a harness's own wrapper call. Claude and
+ * Codex name an MCP tool themselves ("mcp__midna__goal_save"); an ACP agent
+ * such as Google Antigravity calls every MCP tool through one tool of its
+ * own (`call_mcp_tool`, input `{ ServerName, ToolName, Arguments }`), and its
+ * permission asks don't say the server.
+ */
+export function wrappedMcpCall(input: unknown): { server: string; tool: string; args?: unknown } | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const i = input as Record<string, unknown>;
+  const server = i.ServerName ?? i.serverName ?? i.server_name;
+  const tool = i.ToolName ?? i.toolName ?? i.tool_name;
+  if (typeof server !== "string" || typeof tool !== "string" || !server || !tool) return undefined;
+  const args = i.Arguments ?? i.arguments;
+  return { server, tool, ...(args !== undefined ? { args } : {}) };
+}
+
+/** Antigravity reads a tool's schema file before it calls the tool: its own bookkeeping, not work worth showing. */
+const SCHEMA_READ = /[\\/]\.gemini[\\/]antigravity[^\\/]*[\\/]mcp[\\/]/;
+
+/** What a harness's tool call shows on the "working" line, or null for a harness's own bookkeeping. */
+export function harnessActivity(ev: { name: string; title?: string; input?: unknown }): { tool: string; detail?: string } | null {
+  const call = wrappedMcpCall(ev.input);
+  if (call) {
+    const detail = toolDetail(call.args);
+    return { tool: call.server === "kog" ? `kog ${call.tool}` : call.tool, ...(detail ? { detail } : {}) };
+  }
+  const path = (ev.input as { Path?: unknown; path?: unknown } | undefined)?.Path ?? (ev.input as { path?: unknown } | undefined)?.path;
+  if (typeof path === "string" && SCHEMA_READ.test(path)) return null;
+  const detail = ev.title ?? toolDetail(ev.input);
+  return { tool: ev.name.replace(/^(mcp__midna__|midna[.:/])/, "").replace(/^(mcp__kog__|kog[.:/])/, "kog "), ...(detail ? { detail } : {}) };
+}
+
 /** A few words from a tool call's input on what it is doing: a command's description, a path, a URL. */
 export function toolDetail(input: unknown): string | undefined {
   if (!input || typeof input !== "object") return undefined;
@@ -273,7 +306,7 @@ export function checkModel(model: string): string | null {
   }
   const { provider } = resolveModel(model);
   const found = brains.find((p) => p.id === provider);
-  if (!found) return `unknown provider "${provider}" — use "<provider>:<model>", e.g. "claude:opus" or "codex:gpt-5.6-sol"`;
+  if (!found) return `unknown provider "${provider}" — use "<provider>:<model>", e.g. "claude:opus", "codex:gpt-5.6-sol" or "antigravity:gemini-4-neon"`;
   if (!found.installed) return `${found.label} isn't installed on this machine (${found.installHint})`;
   return null;
 }
@@ -435,7 +468,8 @@ async function runHarness(run: BrainRun, providerId: string, model: string | und
     decide: async (req) => {
       if (run.mode === "autonomous") return "allow";
       // As for Claude: the daemon gates midna's device tools itself.
-      if (req.server === "midna" || req.server === "kog" || req.kind === "read" || req.kind === "search" || req.kind === "fetch") return "allow";
+      const server = req.server ?? wrappedMcpCall(req.input)?.server;
+      if (server === "midna" || server === "kog" || req.kind === "read" || req.kind === "search" || req.kind === "fetch") return "allow";
       return "deny";
     },
   };
@@ -466,8 +500,10 @@ async function runHarness(run: BrainRun, providerId: string, model: string | und
     for await (const ev of session.send(run.prompt)) {
       if (ev.type === "text" && !ev.thread) reply += ev.text;
       else if (ev.type === "tool_call" && !ev.thread && ev.status === "started") {
+        const shown = harnessActivity(ev);
+        if (!shown) continue;
         toolCalls++;
-        run.onActivity?.(ev.name.replace(/^(mcp__midna__|midna[.:/])/, "").replace(/^(mcp__kog__|kog[.:/])/, "kog "), ev.title ?? toolDetail(ev.input));
+        run.onActivity?.(shown.tool, shown.detail);
         reply = ""; // the reply is what comes after the last tool call
       } else if (ev.type === "done") {
         sessionCostUsd = ev.costUsd;

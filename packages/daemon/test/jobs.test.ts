@@ -185,6 +185,32 @@ describe("the runner", () => {
     none.shutdown();
   });
 
+  test("a prompt runs agy -p while midna thinks with Antigravity (Gemini), or when it names Antigravity's model", async () => {
+    const bin = join(tmp, "fake-agy");
+    // agy takes the prompt only as -p's argument, never from stdin
+    writeFileSync(bin, '#!/bin/sh\nflags=""\nwhile [ "$1" != "-p" ]; do flags="$flags $1"; shift; done\necho "args:$flags -p …"\necho "prompt: $2"\n');
+    chmodSync(bin, 0o755);
+    const flags = "--output-format text --model gemini-4-neon --dangerously-skip-permissions -p …";
+    const { r, ended } = runner({ agyBin: bin, model: () => "antigravity:gemini-4-neon" });
+    const job = await r.start({ label: "think", prompt: "what's 2+2?\nsay it's \"4\" & $HOME", episodeId: null });
+    await until("its end", () => ended[0]);
+    expect(readFileSync(job.result_path!, "utf8")).toBe(`args: ${flags}\nprompt: what's 2+2?\nsay it's "4" & $HOME\n`);
+    r.shutdown();
+
+    const { r: named, ended: namedEnded } = runner({ agyBin: bin });
+    const asked = await named.start({ label: "g", prompt: "x", model: "antigravity:gemini-4-neon", episodeId: null });
+    await until("its end", () => namedEnded[0]);
+    expect(readFileSync(asked.result_path!, "utf8")).toBe(`args: ${flags}\nprompt: x\n`);
+    await expect(named.start({ label: "big", prompt: "x".repeat(100_001), model: "antigravity", episodeId: null })).rejects.toThrow("too long");
+    const { r: none } = runner({ agyBin: null, model: () => "antigravity" });
+    await expect(none.start({ label: "x", prompt: "hi", episodeId: null })).rejects.toThrow("agy isn't on");
+    const { r: other } = runner({ model: () => "opencode" });
+    await expect(other.start({ label: "x", prompt: "hi", episodeId: null })).rejects.toThrow("Claude, Codex or Antigravity, not opencode");
+    named.shutdown();
+    none.shutdown();
+    other.shutdown();
+  });
+
   test("restarts: what ended meanwhile is settled from its exit file, a job killed meanwhile failed, a live one is kept", async () => {
     const first = runner();
     const quick = await start(first.r, "exit 0");

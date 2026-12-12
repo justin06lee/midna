@@ -14,7 +14,7 @@ import type { Account, BrainInfo, BrainModel, Status } from "./index.ts";
  */
 
 /** A provider's name as a person says it. */
-const SHORT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", gemini: "Gemini", hermes: "Hermes", copilot: "Copilot", cursor: "Cursor", qwen: "Qwen", goose: "Goose", kimi: "Kimi", kilo: "Kilo", cline: "Cline", auggie: "Auggie", amp: "Amp", grok: "Grok", droid: "Droid" };
+const SHORT: Record<string, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", gemini: "Gemini", antigravity: "Antigravity", hermes: "Hermes", copilot: "Copilot", cursor: "Cursor", qwen: "Qwen", goose: "Goose", kimi: "Kimi", kilo: "Kilo", cline: "Cline", auggie: "Auggie", amp: "Amp", grok: "Grok", droid: "Droid" };
 
 /**
  * How many rows a provider shows before the rest go behind "N more": the same for every brain. What is set or a

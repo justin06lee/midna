@@ -41,7 +41,7 @@ const HELP = `midna ${VERSION} — a proactive personal assistant
   midna status                    mode, model, what it's doing
   midna dream [last]              check memory and review the conversation now (or show the last run)
   midna mode [autonomous|ask]     show or switch the permission mode
-  midna model [ref]               show or set the brain: claude:opus, codex:gpt-5.6-sol, gemini, hermes, …
+  midna model [ref]               show or set the brain: claude:opus, codex:gpt-5.6-sol, antigravity:gemini-4-neon, hermes, …
     --fallback codex[,…]|none     what to think with while the brain is out of usage
   midna account [work|personal]   show or set the Claude account midna thinks and runs prompt jobs with
     --fallback on|off             while it's out of usage, carry on with the other account (off by default)
@@ -336,7 +336,7 @@ async function setup(): Promise<void> {
   const brains = installedBrains().filter((b) => b.installed);
   if (!brains.length) die("No agent CLI found. Install and sign in to one first — Claude Code (`claude`) is the default.");
   console.log(`Agent CLIs on this machine: ${brains.map((b) => b.id).join(", ")}`);
-  console.log(`The brain is "<provider>:<model>" — e.g. claude:opus, claude:sonnet, codex:gpt-5.6-sol — or just a provider.`);
+  console.log(`The brain is "<provider>:<model>" — e.g. claude:opus, claude:sonnet, codex:gpt-5.6-sol, antigravity:gemini-4-neon — or just a provider.`);
   let model = await ask("Brain?", current.model);
   for (let problem = checkModel(model); problem; problem = checkModel(model)) model = await ask(`${problem}\nBrain?`, "claude:opus");
 
