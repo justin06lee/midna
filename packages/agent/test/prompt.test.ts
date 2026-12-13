@@ -78,4 +78,12 @@ describe("systemPrompt", () => {
     expect(without).not.toContain("ghostly");
     expect(without).toBe(systemPrompt(settings, env));
   });
+
+  test("instructs midna to act immediately by default instead of over-scheduling", () => {
+    const a = systemPrompt(settings, env);
+    expect(a).toContain("Act immediately by default.");
+    expect(a).toContain("start a detached job_start immediately if it will take more than a minute");
+    expect(a).toContain("Never defer an actionable task to \"do later\" just to schedule it.");
+    expect(a).toContain("Act immediately by default: finish what you take on end to end right now");
+  });
 });
