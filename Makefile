@@ -1,7 +1,7 @@
 PREFIX ?= $(HOME)/.local
 BIN    := $(PREFIX)/bin/midna
 
-.PHONY: all build install app app-universal release-app app-dev signing check tenet-check tenet-cargo-test update testflight
+.PHONY: all build install app app-universal release-app app-dev signing check tenet-check tenet-cargo-test update testflight devbuild
 
 # The golden path: the CLI on your PATH, and the desktop app built for this machine.
 all: build install app
@@ -58,6 +58,10 @@ check:
 # .p8 in ~/.appstoreconnect/private_keys; raise expo.ios.buildNumber in clients/mobile/app.json first.
 testflight:
 	clients/mobile/scripts/testflight.sh
+
+# A development build with Screen Time, installed from a link on the tailnet (docs/screen-time.md).
+devbuild:
+	clients/mobile/scripts/devbuild.sh
 
 # The same on tenet, so this 8 GB Mac stays free: any other heavy step is scripts/tenet.sh <command>.
 tenet-check:

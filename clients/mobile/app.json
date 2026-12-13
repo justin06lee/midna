@@ -32,7 +32,7 @@
       "entitlements": {
         "com.apple.developer.usernotifications.time-sensitive": true
       },
-      "buildNumber": "16",
+      "buildNumber": "17",
       "appleTeamId": "65UN46K6FA"
     },
     "plugins": [

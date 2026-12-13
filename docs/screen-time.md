@@ -24,11 +24,11 @@ FamilyControls, ManagedSettings and DeviceActivity, with **individual** authoriz
   3. On the Air: raise `expo.ios.buildNumber`, then `MIDNA_FOCUS=1 make testflight`. The script checks the app's profile for the two entitlements before the long archive, and signs each extension with its profile.
   4. Fix what the first build finds, and go through "Not checked on a phone yet".
 
-### The request, step by step (Huiyun Lee, the Account Holder)
+### The request, step by step (Justin, the Account Holder)
 
-Only the Account Holder of team 65UN46K6FA can send it. It takes about five minutes.
+Only the Account Holder of team 65UN46K6FA can send it. That is Justin: App Store Connect lists `justin.huiyun.lee@icloud.com` as Account Holder; the team is named "Huiyun Lee" after his Apple account. It takes about five minutes.
 
-1. On a computer, sign in at <https://developer.apple.com/account> with the Apple Account that holds the team (Huiyun Lee).
+1. On a computer, sign in at <https://developer.apple.com/account> with the Apple Account that holds the team (`justin.huiyun.lee@icloud.com`).
 2. Open <https://developer.apple.com/contact/request/family-controls-distribution>. If it asks which team, choose **Huiyun Lee (65UN46K6FA)**.
 3. Fill it in with these answers. The form's own wording may differ a little; the answers stay the same.
    - **App name:** midna
@@ -43,6 +43,38 @@ Only the Account Holder of team 65UN46K6FA can send it. It takes about five minu
    - **Contact:** the Account Holder's email.
 4. Submit. Apple answers by email to the Account Holder, usually within a few days (sometimes weeks). Forward the answer to Justin.
 5. If nothing comes within a week, reply to Apple's confirmation email, or file a code-level support request quoting the Team ID.
+
+## The development build: Screen Time before Apple answers
+
+Development use of Family Controls needs no approval, so a development-signed build has Screen Time today. It installs from a link on his phone over Tailscale; no cable or Xcode is needed on his side. It runs only on iPhones registered with the team (his iPhone 15, "snau", is) and only with Developer Mode on. It replaces the TestFlight app (same bundle id; the pairing and chats stay) until he installs from TestFlight again. Replies still reach him: the daemon falls back to Apple's development push server for a development build's token (`push.ts`).
+
+**Once, on the developer site (Justin, signed in; about 10 minutes).** The App Store Connect API can register the extensions' ids and turn on App Groups (done 2026-12-13), but it has no Family Controls and can't make an app group. Xcode's automatic signing can't do it with an API key either ("Authentication failed"). At <https://developer.apple.com/account/resources/identifiers/list>:
+
+1. **The app group.** Press **+** next to Identifiers → **App Groups** → Continue. Description `midna`, identifier `group.sh.midna.mobile` → Continue → Register.
+2. **Each of the four App IDs.** Switch the list's filter (top right) back to **App IDs**, then open each one in turn:
+   - `sh.midna.mobile` (listed as "XC sh midna mobile")
+   - `sh.midna.mobile.focus-monitor` ("midna focus-monitor")
+   - `sh.midna.mobile.focus-shield` ("midna focus-shield")
+   - `sh.midna.mobile.focus-shield-action` ("midna focus-shield-action")
+
+   In each, on the Capabilities list:
+   - tick **Family Controls (Development)**;
+   - **App Groups** is already ticked: press its **Configure** (or **Edit**), tick `group.sh.midna.mobile`, Continue;
+   - press **Save** (top right), then **Confirm**.
+
+   On `sh.midna.mobile`, Apple warns that its profiles become invalid: that is expected. The next `make testflight` remakes the App Store one.
+
+**Then midna's side (charizard):** `ASC_KEY_ID=… ASC_ISSUER_ID=… clients/mobile/scripts/devbuild.sh`. It makes and checks the four development profiles (`scripts/devprofiles.ts`; it names any identifier still missing a capability), prebuilds with `MIDNA_FOCUS=1`, signs each target with its profile, exports the .ipa and serves the install page at `https://justins-mac-mini-1.tailddc9d9.ts.net:8445/` (tailnet only; `tailscale serve --https=8445 off` stops it).
+
+**On his iPhone.** iOS shows the Developer Mode switch only once a development-signed app is on the phone, so install first:
+
+1. With Tailscale on, open the install page in **Safari** and press **Install**, then **Install** again. The app updates in place on the home screen.
+2. Open it. iOS says **Developer Mode Required**: press OK.
+3. **Settings → Privacy & Security** → scroll to the bottom, under Security → **Developer Mode** → turn it on → **Restart**.
+4. After the restart, unlock: iOS asks **Turn On Developer Mode?** → **Turn On**, then the passcode.
+5. Open midna → **Settings → Screen Time** → **Allow Screen Time** (Face ID or the passcode) → **Held back: Choose apps** → pick the apps in Apple's picker → **Hold them now**, or set times under **Every day**.
+
+To go back to the TestFlight build at any time: open TestFlight and install midna from there. Developer Mode can be turned off again in the same place once the TestFlight build has Screen Time.
 
 ## Until Apple approves: Instagram opens → Justice opens (Shortcuts)
 
