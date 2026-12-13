@@ -63,6 +63,23 @@ As the user midna's service runs as:
 3. Check it: `midna doctor --live antigravity:gemini-4-neon` runs one tiny real turn.
 4. Switch: `midna model antigravity:gemini-4-neon`, or pick Gemini 4 Neon under Antigravity in either app.
 
+### Gemini on a headless host: agy's keyring
+
+`agy` keeps its Google sign-in in the Secret Service's "login" collection (go-keyring), and has no file store; `AGY_ADC_AUTH` would bill a Google Cloud project instead of the AI Ultra plan. On the Jetson the desktop's login keyring stays locked with nobody at a screen, so `agy login` fails with "Cannot create an item in a locked collection" (found 2026-12-13).
+
+`scripts/agy-keyring.sh` gets round it without touching the desktop keyring: installed as `~/.local/bin/agy`, it runs a private D-Bus (no service activation) and gnome-keyring for agy alone, with their own folders (`~/.local/share/agy-keyring`, `$XDG_RUNTIME_DIR/agy-keyring`) and a random password kept there (0600), unlocks it, and runs the real `agy` against it. It starts on first use after a boot, so it survives reboots with nobody there; one lock keeps two calls from starting two keyrings. The password file guards the token as well as its permissions do, the same as Codex's `~/.codex/auth.json`. Tested on a Linux desk with a stand-in agy: save, read, three calls at once, and a simulated reboot.
+
+As the user midna runs as, from the midna checkout:
+
+```sh
+mkdir -p ~/.local/lib/agy && mv ~/.local/bin/agy ~/.local/lib/agy/agy
+install -m 755 scripts/agy-keyring.sh ~/.local/bin/agy
+agy login --no-browser                       # sign in with the Google account that has the Ultra plan
+agy login --status && midna doctor --live antigravity:gemini-4-neon
+```
+
+agy's self-update is off under the wrapper (it would write over it); to update, run the installer with `--dir ~/.local/lib/agy`.
+
 The Gemini CLI (`gemini`, the `gemini` provider) is the other way to Gemini. It also works as a brain through yagami, untried here; a Google AI Ultra sign-in there gets the Gemini CLI's own models. Prompt jobs don't run on it yet.
 
 ## Any other agent CLI
