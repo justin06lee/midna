@@ -1,5 +1,5 @@
 import { metresBetween, type LocationState, type Place } from "@midna/protocol";
-import { confidence, type Fact } from "./memory.ts";
+import { confidence, PIN_CAP, type Fact } from "./memory.ts";
 import type { Goal } from "./planning.ts";
 import type { Store } from "./store.ts";
 import { DAY, HOUR, MINUTE, dayOf, fmt } from "./time.ts";
@@ -152,7 +152,9 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
   const hard = new Set(store.evidence.hard());
   const rule = (f: Fact) => isPlaybook(f) || hard.has(f.id);
   const playbook = [...strongest.filter(rule), ...[...hard].filter((id) => !strongest.some((f) => f.id === id)).map((id) => store.memory.get(id)).filter((f): f is Fact => !!f && !f.archived_at && !f.superseded_by && !f.pinned)];
-  const facts = strongest.filter((f) => !rule(f)).slice(0, 40);
+  // The profile: fewer, surer facts. Old unconfirmed context (what was going on, never checked) stays out unless it was used this week; recall finds it.
+  const facts = strongest.filter((f) => !rule(f) && !(f.kind === "context" && confidence(f, now) === "low" && now - f.last_used_at > 7 * DAY)).slice(0, 25);
+  const flagged = store.memory.flagged();
   const said = store.evidence.many([...playbook, ...facts].map((f) => f.id));
   const times = (id: number) => ((n) => (n >= 2 ? ` (said ${n}×)` : ""))(said.get(id)?.support ?? 0);
   const turned = store.evidence.turnedDown(20);
@@ -203,8 +205,12 @@ export function contextSections(store: Store, now = Date.now()): ContextSection[
       body: capped(turned.map((x) => `- #${x.id} ${x.tried} — they said: "${x.said}"${x.instead ? ` → went with: ${x.instead}` : ""} (${fmt(x.at, tz).slice(0, 10)})`), 1500),
     },
     {
+      title: "Memories waiting on the user's word (ask when it fits, then memory_verify, memory_revise or memory_forget)",
+      body: capped(flagged.map((f) => `- #${f.id}${f.pinned ? " (pinned)" : ""} ${f.content} — ${f.flag}${f.flagged_at ? ` (flagged ${fmt(f.flagged_at, tz).slice(0, 10)})` : ""}`), 800),
+    },
+    {
       title: "What you know about the user (strongest memories)",
-      body: capped(facts.map((f) => `- #${f.id} (${factTag(f, now, tz)}) ${f.content}${times(f.id)}`), 3500, "(nothing yet)"),
+      body: capped(facts.map((f) => `- #${f.id} (${factTag(f, now, tz)}) ${f.content}${times(f.id)}`), 2500, "(nothing yet)"),
     },
   ];
 }
@@ -214,7 +220,14 @@ export function renderContext(store: Store, now = Date.now()): string {
   return [renderNow(store, now), ...contextSections(store, now).filter((x) => x.body).map((x) => `## ${x.title}\n${x.body}`)].join("\n\n");
 }
 
-/** The pinned facts, one line each, the most important first; "" while none is pinned. */
+/**
+ * The pinned facts, one line each, the most important first; "" while none
+ * is pinned. At most PIN_CAP: pins over it (from before the cap) are left out
+ * by name, and the dream unpins the stale ones.
+ */
 export function pinnedFacts(store: Store): string {
-  return capped(store.memory.pinned().map((f) => `- #${f.id} (${f.kind}) ${f.content}`), 3500);
+  const pins = store.memory.pinned();
+  const lines = pins.slice(0, PIN_CAP).map((f) => `- #${f.id} (${f.kind}) ${f.content}`);
+  if (pins.length > PIN_CAP) lines.push(`- (${pins.length - PIN_CAP} more pinned over the cap of ${PIN_CAP}, left out here: recall finds them)`);
+  return capped(lines, 5000);
 }

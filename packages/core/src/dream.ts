@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { ageOf, confidence, FRESH_MS, type Fact } from "./memory.ts";
+import { ageOf, confidence, FRESH_MS, PIN_CAP, PIN_FLAG_GRACE_MS, type Fact } from "./memory.ts";
 import type { Store } from "./store.ts";
+import { overlap, readsLikeStatus, similarity, words } from "./similar.ts";
 import { DAY, fmt } from "./time.ts";
 
 /**
@@ -28,12 +29,22 @@ export const DREAM_CRON = "0 2 * * *";
 export const DREAM_BATCH = 40;
 /** At most this many facts archived (or merged away) by the model in one night. */
 export const DREAM_MAX_ARCHIVES = 15;
-/** A dream that cost more than this halves the next night's batch. */
+/** A dream that cost more than this shrinks the next night's batch, in proportion (dreamLimits). */
 export const DREAM_MAX_USD = 0.5;
+/** With a backlog (more live facts than this, or most of them never confirmed), a night takes more. */
+const BACKLOG = 200;
+/** A pin not confirmed in this long is stale: looked at early, and the first to go when pins are over the cap. */
+const PIN_STALE_MS = 90 * 24 * 60 * 60_000;
+/** Pins looked at in one night, at most, ahead of the rest. */
+const PINS_A_NIGHT = 8;
+/** Pins unpinned in one night, at most. */
+const UNPINS_A_NIGHT = 15;
 /** All dreams in 24 hours, nightly and asked for, cost at most this: past it, only the free part runs. */
 export const DREAM_DAILY_USD = 1.5;
 /** Token overlap at or above which two facts of a kind say the same thing. */
 export const NEAR_DUPLICATE = 0.85;
+/** Across kinds the bar is higher: "context" and "preference" may share words and still say different things. */
+export const CROSS_KIND_DUPLICATE = 0.9;
 /** Token overlap at which two facts are worth reading side by side: one may contradict the other. */
 const SIMILAR = 0.4;
 /** A fact that reads like status is looked at once it is this old. */
@@ -43,39 +54,16 @@ export const REVIEW_EVERY_MS = 20 * 60 * 60_000;
 /** The packet stays under this many characters. */
 const PACKET_MAX = 40_000;
 
-// ── similarity ───────────────────────────────────────────────────────────
+// ── similarity (similar.ts, shared with remember()'s guard) ─────────────
 
-const STOP = new Set(
-  "a an the and or but of to in on at for with by from as is are was were be been being it its this that these those he she they them his her their user user's justin justin's midna i me my you your has have had do does did not no so if than then there here".split(
-    " ",
-  ),
-);
-
-/** The claim's words: lower case, no punctuation, no filler. */
-export function words(text: string): Set<string> {
-  return new Set(
-    text
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((w) => w.length > 1 && !STOP.has(w)),
-  );
-}
-
-/** Shared words over all words (Jaccard): 1 is the same words. */
-export function overlap(a: Set<string>, b: Set<string>): number {
-  if (!a.size || !b.size) return 0;
-  let both = 0;
-  for (const w of a) if (b.has(w)) both++;
-  return both / (a.size + b.size - both);
-}
-
-const same = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+export { overlap, readsLikeStatus, words } from "./similar.ts";
 
 /**
- * Facts that say the same thing as another of their kind: word for word, or
- * nearly (overlap ≥ NEAR_DUPLICATE, with at least three words, so "Likes tea"
- * and "Likes coffee" stay apart). Of each pair the pinned one, else the more
- * important, else the newer is kept. A pinned fact is never the one dropped.
+ * Facts that say the same thing as another: word for word, or nearly
+ * (overlap ≥ NEAR_DUPLICATE within a kind, ≥ CROSS_KIND_DUPLICATE across
+ * kinds, with at least three words each, so "Likes tea" and "Likes coffee"
+ * stay apart). Of each pair the pinned one, else the more important, else the
+ * newer is kept. A pinned fact is never the one dropped.
  */
 export function duplicates(facts: Fact[]): Array<{ keep: Fact; drop: Fact; similarity: number }> {
   const out: Array<{ keep: Fact; drop: Fact; similarity: number }> = [];
@@ -85,11 +73,9 @@ export function duplicates(facts: Fact[]): Array<{ keep: Fact; drop: Fact; simil
     for (let j = i + 1; j < facts.length; j++) {
       const a = facts[i]!;
       const b = facts[j]!;
-      if (gone.has(a.id) || gone.has(b.id) || a.kind !== b.kind) continue;
-      const wa = w.get(a.id)!;
-      const wb = w.get(b.id)!;
-      const sim = same(a.content, b.content) ? 1 : Math.min(wa.size, wb.size) >= 3 ? overlap(wa, wb) : 0;
-      if (sim < NEAR_DUPLICATE) continue;
+      if (gone.has(a.id) || gone.has(b.id)) continue;
+      const sim = similarity(a.content, b.content, w.get(a.id)!, w.get(b.id)!);
+      if (sim < (a.kind === b.kind ? NEAR_DUPLICATE : CROSS_KIND_DUPLICATE)) continue;
       const [keep, drop] = rank(a, b);
       if (drop.pinned) continue;
       gone.add(drop.id);
@@ -107,14 +93,6 @@ function rank(a: Fact, b: Fact): [Fact, Fact] {
 }
 
 // ── tonight's batch ──────────────────────────────────────────────────────
-
-/** Words that make a fact read like the status of work, or a date, rather than something durable. */
-const STATUS =
-  /\b(pending|to-?do|not yet|still (?:has|have|needs?|owes?|waiting)|waiting (?:on|for)|tomorrow|tonight|today|this (?:week|weekend|morning|afternoon|evening|month)|next (?:week|month|year|mon|tue|wed|thu|fri|sat|sun)\w*|until|deadline|due|scheduled|is going to|plans? to|will (?:be|have|start|finish|move|go)|currently|right now|at the moment|working on|in progress)\b|\b\d{4}-\d{2}-\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}\b/i;
-
-export function readsLikeStatus(text: string): boolean {
-  return STATUS.test(text);
-}
 
 export interface DreamPick {
   fact: Fact;
@@ -153,6 +131,23 @@ export function linkStates(db: Database, factId: number): Array<{ entity: string
  * lately, so the whole store comes round in time. Pinned facts come too:
  * the model may flag them, never change them.
  */
+/**
+ * How much a night takes on: the batch, and the archives it may make. With a
+ * backlog — more than 200 live facts, or more than 60% never confirmed — up
+ * to 60 facts and 35–40 archives; otherwise 40 and 15. A dream that cost
+ * more than DREAM_MAX_USD shrinks the next batch in proportion (to half at
+ * most), not by half whatever the overrun.
+ */
+export function dreamLimits(store: Store, previousCostUsd: number | null): { batch: number; maxArchives: number } {
+  const live = store.memory.live().filter((f) => !f.pinned);
+  const unconfirmed = live.length ? live.filter((f) => f.verified_at === null).length / live.length : 0;
+  const backlog = live.length > BACKLOG || (live.length >= 50 && unconfirmed > 0.6);
+  let batch = backlog ? 60 : DREAM_BATCH;
+  const maxArchives = live.length > 300 ? 40 : backlog ? 35 : DREAM_MAX_ARCHIVES;
+  if (previousCostUsd != null && previousCostUsd > DREAM_MAX_USD) batch = Math.max(Math.floor(batch / 2), Math.floor((batch * DREAM_MAX_USD) / previousCostUsd));
+  return { batch, maxArchives };
+}
+
 export function pickBatch(store: Store, now: number, max = DREAM_BATCH): DreamPick[] {
   // Incremental: what a dream looked at within the day waits, so running it again costs nothing new.
   const facts = store.memory.live().filter((f) => f.reviewed_at === null || now - f.reviewed_at >= REVIEW_EVERY_MS);
@@ -171,6 +166,12 @@ export function pickBatch(store: Store, now: number, max = DREAM_BATCH): DreamPi
     for (const l of linkStates(store.db, f.id)) if (l.over) add(f, `${l.entity} #${l.id} is ${l.state}`);
   }
   for (const f of facts) if (now - f.created_at >= STATUS_AFTER_MS && readsLikeStatus(f.content)) add(f, "reads like status or a date");
+  // Pins are in every prompt and change only by the user's word: the stale ones are looked at early, and flagged.
+  const stalePins = facts
+    .filter((f) => f.pinned && (f.reviewed_at === null || now - f.reviewed_at >= 30 * DAY))
+    .sort((a, b) => (a.verified_at ?? 0) - (b.verified_at ?? 0) || (a.reviewed_at ?? 0) - (b.reviewed_at ?? 0))
+    .slice(0, PINS_A_NIGHT);
+  for (const f of stalePins) add(f, f.verified_at ? `pinned, confirmed ${ageOf(f.verified_at, now)}: still true?` : "pinned, never confirmed: still true?");
   const w = new Map(facts.map((f) => [f.id, words(f.content)]));
   const pairs: Array<[Fact, Fact, number]> = [];
   for (let i = 0; i < facts.length; i++) {
@@ -238,6 +239,14 @@ export function packet(store: Store, batch: DreamPick[], now: number): string {
       .filter((m) => m.created_at > f.created_at)
       .slice(0, 2);
     for (const m of said) lines.push(`- said since, ${fmt(m.created_at, tz)} by ${m.role === "user" ? "the user" : "you"}: "${clip(oneLine(m.text), 200)}"`);
+    // A note on the same thing is a source too: the fact may copy it, or be older than it.
+    const mine = words(f.content);
+    const shared = (n: { title: string; body: string }) => [...words(`${n.title} ${n.body}`)].filter((x) => mine.has(x)).length;
+    const asked = keywords(f.content);
+    const notes = (asked ? p.searchNotes(asked, 4) : [])
+      .filter((n) => shared(n) >= Math.min(2, mine.size) || f.content.includes(`note #${n.id}`))
+      .slice(0, 2);
+    for (const n of notes) lines.push(`- note #${n.id} "${clip(oneLine(n.title), 60)}" (updated ${day(n.updated_at)}): ${clip(oneLine(n.body), 200)}`);
     return lines.join("\n");
   });
   const open = p.tasks({ status: ["todo", "doing", "waiting"] }).slice(0, 40);
@@ -347,7 +356,7 @@ export function namesSource(evidence: string | undefined): boolean {
 
 export interface DreamChange {
   id: number;
-  action: DreamAction | "duplicate" | "faded";
+  action: DreamAction | "duplicate" | "faded" | "unpin";
   /** The fact as it read before. */
   before: string;
   importance: number;
@@ -471,6 +480,39 @@ export function archiveDuplicates(store: Store, now: number): DreamChange[] {
   return out;
 }
 
+/**
+ * Pin discipline (docs/memory.md): unpin what shouldn't be pinned. Nothing is
+ * changed or archived — the fact stays, fades as any other now, and
+ * memory_pin puts it back:
+ * - a pinned context fact (what's going on now isn't a pin);
+ * - a pin the dream flagged that nobody answered in PIN_FLAG_GRACE_MS;
+ * - over PIN_CAP, the stale ones (not confirmed in 90 days), least important
+ *   first, until the cap holds.
+ * At most UNPINS_A_NIGHT a night.
+ */
+export function demotePins(store: Store, now: number): DreamChange[] {
+  const m = store.memory;
+  const out: DreamChange[] = [];
+  const unpin = (f: Fact, reason: string) => {
+    if (out.length >= UNPINS_A_NIGHT) return;
+    m.setPinned(f.id, false);
+    out.push({ id: f.id, action: "unpin", before: f.content, importance: f.importance, pinned: true, reason, applied: true });
+  };
+  for (const f of m.pinned()) {
+    if (f.kind === "context") unpin(f, "context isn't pinned: what's going on now goes stale");
+    else if (f.flag && f.flagged_at !== null && now - f.flagged_at >= PIN_FLAG_GRACE_MS) unpin(f, `flagged ${ageOf(f.flagged_at, now)} and not answered: ${clip(oneLine(f.flag), 120)}`);
+  }
+  const left = m.pinned();
+  if (left.length > PIN_CAP) {
+    const stale = left
+      .filter((f) => f.verified_at === null || now - f.verified_at >= PIN_STALE_MS)
+      .sort((a, b) => a.importance - b.importance || (a.verified_at ?? 0) - (b.verified_at ?? 0) || a.id - b.id)
+      .slice(0, left.length - PIN_CAP);
+    for (const f of stale) unpin(f, `over the cap of ${PIN_CAP} pins, and not confirmed ${f.verified_at ? `since ${ageOf(f.verified_at, now)}` : "ever"}`);
+  }
+  return out;
+}
+
 // ── health, and the report ───────────────────────────────────────────────
 
 export interface DreamStats {
@@ -556,12 +598,13 @@ export function renderReport(r: {
   const lines: string[] = [];
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   lines.push(
-    `Memory dream, ${fmt(r.at, r.tz)}: looked at ${r.stats.reviewed} fact(s), changed ${applied.filter((c) => c.action !== "verify").length}, confirmed ${applied.filter((c) => c.action === "verify").length} against sources.`,
+    `Memory dream, ${fmt(r.at, r.tz)}: looked at ${r.stats.reviewed} fact(s), changed ${applied.filter((c) => c.action !== "verify" && c.action !== "unpin").length},${((n) => (n ? ` unpinned ${n},` : ""))(applied.filter((c) => c.action === "unpin").length)} confirmed ${applied.filter((c) => c.action === "verify").length} against sources.`,
   );
   for (const c of applied) {
     if (c.action === "verify") continue;
     if (c.action === "faded") continue;
     if (c.action === "duplicate") lines.push(`- archived #${c.id} ${quote(c.before)}: ${c.reason}`);
+    else if (c.action === "unpin") lines.push(`- unpinned #${c.id} ${quote(c.before)} (kept, memory_pin puts it back): ${c.reason}`);
     else if (c.action === "archive") lines.push(`- archived #${c.id} ${quote(c.before)}: ${c.reason}${c.evidence ? ` (${clip(c.evidence, 100)})` : ""}`);
     else if (c.action === "revise") lines.push(`- revised #${c.id} → #${c.to}: ${quote(c.after ?? "")}, was ${quote(c.before)}: ${c.reason}`);
     else if (c.action === "merge") lines.push(`- merged #${c.id} ${quote(c.before)} into #${c.to}: ${c.reason}`);

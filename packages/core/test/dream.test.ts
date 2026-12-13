@@ -188,7 +188,8 @@ describe("the dream: verdicts", () => {
     const s = fresh();
     const task = s.planning.saveTask({ title: "Ship the memory dream" });
     const m = (content: string, o: { importance?: number; pinned?: boolean; links?: Array<{ entity: "task"; id: number }> } = {}) =>
-      s.memory.remember({ content, kind: "context", importance: o.importance ?? 5, pinned: o.pinned, links: o.links }, NOW - 20 * DAY);
+      // Context is never pinned: a pinned one here is an identity fact.
+      s.memory.remember({ content, kind: o.pinned ? "identity" : "context", importance: o.importance ?? 5, pinned: o.pinned, links: o.links }, NOW - 20 * DAY);
     return { s, task, m };
   };
 

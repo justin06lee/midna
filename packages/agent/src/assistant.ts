@@ -1,16 +1,16 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
-  DREAM_BATCH,
   DREAM_CRON,
   DREAM_DAILY_USD,
-  DREAM_MAX_USD,
   DREAM_REASON,
   MAIN,
   HOUR,
   applyDecisions,
   applyFriction,
   archiveDuplicates,
+  demotePins,
+  dreamLimits,
   asksOf,
   conversationSince,
   deepPacket,
@@ -1008,6 +1008,7 @@ Mention it in one line only if the user should know or decide something: a pinne
     const changes: DreamChange[] = [];
     let friction: FrictionChange[] = [];
     let batch: DreamPick[] = [];
+    let maxArchives: number | undefined;
     let messages: Message[] = [];
     let fresh: Message[] = [];
     /** The ask judged last time and again tonight: counted then, not again. */
@@ -1030,9 +1031,12 @@ Mention it in one line only if the user should know or decide something: a pinne
       const dups = archiveDuplicates(store, now);
       duplicates = dups.length;
       changes.push(...dups);
-      // A dream that cost too much halves the next one.
-      const size = previous?.cost_usd != null && previous.cost_usd > DREAM_MAX_USD ? Math.floor(DREAM_BATCH / 2) : DREAM_BATCH;
-      batch = pickBatch(store, now, size);
+      // Pins that shouldn't be pins are let go (kept as facts, recoverable): context, flags left unanswered, stale ones over the cap.
+      changes.push(...demotePins(store, now));
+      // A backlog takes more a night; a dream that cost too much shrinks the next, in proportion.
+      const limits = dreamLimits(store, previous?.cost_usd ?? null);
+      maxArchives = limits.maxArchives;
+      batch = pickBatch(store, now, limits.batch);
       // Every ask since the last run, and the one judged last time again: only what came after it shows whether it was done.
       const cursor = store.friction.cursor(store);
       fresh = conversationSince(store, cursor);
@@ -1054,7 +1058,7 @@ Mention it in one line only if the user should know or decide something: a pinne
         const answer = parseDream(r.text);
         if (!answer) skipped = "its answer wasn't the JSON asked for, so nothing changed";
         else {
-          changes.push(...applyDecisions(store, answer.facts, batch.map((p) => p.fact.id), Date.now()));
+          changes.push(...applyDecisions(store, answer.facts, batch.map((p) => p.fact.id), Date.now(), { maxArchives }));
           labels = parseAsks(answer.asks);
           let findings = parseFriction(answer.friction);
           // 2. The careful model, on the few asks the triage couldn't explain, while the day's cap allows.

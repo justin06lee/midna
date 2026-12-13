@@ -19,6 +19,8 @@ export {
   DREAM_DAILY_USD,
   DREAM_MAX_ARCHIVES,
   DREAM_MAX_USD,
+  demotePins,
+  dreamLimits,
   DREAM_REASON,
   Dreams,
   applyDecisions,
@@ -82,7 +84,7 @@ export {
   type Failure,
   type OneGo,
 } from "./review.ts";
-export { Memory, FACT_KINDS, ARCHIVE_BELOW, FRESH_MS, ageOf, confidence, freshness, strength, type Confidence, type Fact, type FactKind, type LinkEntity, type ScoredFact } from "./memory.ts";
+export { Memory, FACT_KINDS, ARCHIVE_BELOW, FRESH_MS, KIND_HALF_LIFE, PIN_CAP, PIN_FLAG_GRACE_MS, UNCONFIRMED_TTL_DAYS, WRITE_DUPLICATE, ageOf, confidence, freshness, strength, type Confidence, type Fact, type FactKind, type LinkEntity, type ScoredFact } from "./memory.ts";
 export {
   Planning,
   HORIZONS,

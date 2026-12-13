@@ -227,6 +227,39 @@ describe("the memory dream", () => {
     expect(third.dream!.report).toContain(`repeats #${first.id}`);
   });
 
+  test("remember refuses status as context and a second copy of a fact, confirms one said again, and holds pins to their rules", async () => {
+    const s = daemon.store;
+    const out: Record<string, { text: string; error: boolean }> = {};
+    answer = async (run, tools) => {
+      if (run.systemPrompt.startsWith("You are the memory keeper")) return JSON.stringify({ facts: [], friction: [] });
+      const call = async (key: string, args: Record<string, unknown>, name = "remember") => {
+        const r = (await tools.callTool({ name, arguments: args })) as { content: Array<{ text: string }>; isError?: boolean };
+        out[key] = { text: r.content[0]!.text, error: !!r.isError };
+      };
+      await call("status", { content: "Still has to send the visa form this week", kind: "context", importance: 6 });
+      await call("durable", { content: "Still has to send the visa form this week", kind: "context", importance: 6, durable: true });
+      await call("first", { content: "Takes the 7:40 bus to the lab on weekdays", kind: "pattern", importance: 5 });
+      await call("again", { content: "takes the 7:40 bus to the lab on weekdays", kind: "pattern", importance: 5, confirmed: true });
+      await call("near", { content: "Takes the 7:40 bus to the lab on most weekdays", kind: "preference", importance: 5 });
+      await call("distinct", { content: "Takes the 7:40 bus to the lab on most weekdays", kind: "preference", importance: 5, distinct: true });
+      await call("pinctx", { content: "Is in Busan for the weekend", kind: "context", importance: 5, pinned: true });
+      return "ok";
+    };
+    s.schedule.add({ dueAt: Date.now(), reason: "try the write guard", tz: "Asia/Seoul" });
+    await until("the calls", () => (out.pinctx ? out : null));
+    expect(out.status).toMatchObject({ error: true });
+    expect(out.status!.text).toContain("task, commitment, calendar event or note");
+    expect(out.durable!.error).toBe(false);
+    const bus = s.memory.live().find((f) => f.content.startsWith("Takes the 7:40 bus to the lab on weekdays"))!;
+    expect(out.again!.text).toBe(`already remembered as #${bus.id}, confirmed today`);
+    expect(s.memory.get(bus.id)!.verified_at).not.toBeNull();
+    expect(out.near).toMatchObject({ error: true });
+    expect(out.near!.text).toContain(`memory_revise #${bus.id}`);
+    expect(out.distinct!.error).toBe(false);
+    expect(out.pinctx).toMatchObject({ error: true });
+    expect(out.pinctx!.text).toContain("context isn't pinned");
+  });
+
   test("the memory_dream tool sets the dream going after the turn; one at a time", async () => {
     const s = daemon.store;
     const said = s.log.addMessage({ conversationId: "main", role: "user", text: "you keep forgetting my brother's name", client: "chat", seen: true }).id;

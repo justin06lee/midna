@@ -802,7 +802,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
   const byUser = (yes: boolean | undefined) => (yes ? `the user (${ctx.episodeKind} ${fmt(Date.now(), tz()).slice(0, 10)})` : undefined);
   tool(
     "remember",
-    "Store one durable fact about the user or their world, as a short standalone claim. importance: 1 trivia … 5 useful … 8 shapes how you help … 10 core identity. Link it to the goals/people it concerns so it stays strong while they matter. Not for the status of work (open, done, due): that lives in tasks, commitments and the calendar, and a fact holding it goes stale. Revise a fact that changed rather than adding a second one.",
+    "Store one durable fact about the user or their world, as a short standalone claim. importance: 1 trivia … 5 useful … 8 shapes how you help … 10 core identity. Link it to the goals/people it concerns so it stays strong while they matter. Not for the status of work (open, done, due, \"this week\", a date): that lives in tasks, commitments, the calendar and notes, and a context fact holding it is refused. A fact that's already there is confirmed instead of stored twice; one nearly the same is refused with its id, to revise (memory_revise) or confirm (memory_verify, memory_said). Context is never pinned, and at most 20 facts are.",
     {
       content: z.string(),
       kind: z.enum(FACT_KINDS as [string, ...string[]]),
@@ -812,8 +812,29 @@ export function createToolServer(ctx: ToolContext): McpServer {
       evidence,
       confirmed,
       quote: z.string().max(500).optional().describe("The user's own words for it, as they said it: counts as the first time they said it"),
+      durable: z.boolean().optional().describe("Only after a refusal for reading like status: it stays true after the work is done (a standing arrangement, not its progress)"),
+      distinct: z.boolean().optional().describe("Only after a refusal for being nearly the same as another fact: it truly says something different"),
     },
     (a) => {
+      const seen = store.memory.screen(a.content, a.kind as never);
+      if (seen.same) {
+        // Said again: the fact already there is confirmed and tied to what this one was about, not stored twice.
+        const f = seen.same;
+        if (a.confirmed) store.memory.verify(f.id, byUser(true)!);
+        if (a.quote) store.evidence.add(f.id, { quote: a.quote });
+        for (const l of a.about ?? []) store.memory.link(f.id, l.entity, l.id);
+        return `already remembered as #${f.id}${a.confirmed ? ", confirmed today" : ""}`;
+      }
+      if (seen.status && !a.durable)
+        throw new Error(
+          "this reads like the status of work or a date: put it in a task, commitment, calendar event or note (they stay current), not a context fact, which goes stale. If it stays true once the work is done, remember it again with durable=true",
+        );
+      if (seen.near && !a.distinct) {
+        const n = seen.near.fact;
+        throw new Error(
+          `#${n.id} (${n.kind}) says nearly the same (${Math.round(seen.near.similarity * 100)}% the same words): "${n.content}". If it changed, memory_revise #${n.id}; if it holds, memory_verify (or memory_said with their words) #${n.id}. If this truly says something else, remember it again with distinct=true`,
+        );
+      }
       const f = store.memory.remember({
         content: a.content,
         kind: a.kind as never,
@@ -936,7 +957,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
     store.memory.forget(a.id, a.reason);
     return `forgot #${a.id}`;
   });
-  tool("memory_pin", "Pin a fact so it never fades, or unpin it.", { id, pinned: z.boolean() }, (a) => {
+  tool("memory_pin", "Pin a fact so it never fades and is in every prompt, or unpin it. Only lasting facts (never context), and at most 20: unpin one that matters less to pin another.", { id, pinned: z.boolean() }, (a) => {
     store.memory.setPinned(a.id, a.pinned);
     return `${a.pinned ? "pinned" : "unpinned"} #${a.id}`;
   });

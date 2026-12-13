@@ -724,6 +724,13 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX exchanges_at ON exchanges(at);
   `,
+  // Pin discipline (docs/memory.md): when the dream flagged a fact, so a
+  // pinned one left unanswered past its grace is unpinned. A flag already
+  // standing starts its grace now.
+  `
+  ALTER TABLE facts ADD COLUMN flagged_at INTEGER;
+  UPDATE facts SET flagged_at = CAST(strftime('%s','now') AS INTEGER) * 1000 WHERE flag IS NOT NULL;
+  `,
 ];
 
 export function openDatabase(path: string): Database {

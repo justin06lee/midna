@@ -605,7 +605,7 @@ describe("midnad", () => {
       if (!run.prompt.includes("build the slides")) return "ok";
       turns.push(run);
       if (turns.length > 1) return "Stopped the slides — Friday it is, noted.";
-      await call(tools, "remember", { content: "The slides are for tonight's meeting", kind: "context", importance: 4 });
+      await call(tools, "remember", { content: "The team's slides use the dark theme", kind: "context", importance: 4 });
       run.onActivity?.("Bash", "render the deck");
       return forever();
     };
