@@ -251,6 +251,7 @@ export interface HealthCheckSummary {
   healthzOk: boolean;
   healthzVersion?: string;
   doctorOk: boolean;
+  dbChecked: boolean;
   dbOk: boolean;
   stableOk: boolean;
   error?: string;
@@ -552,7 +553,7 @@ async function verifyPostRestart(
     return {
       ok: false,
       userVersionAfter: existsSync(dbPath) ? verifyDatabase(dbPath).userVersion : null,
-      summary: { serviceActive: serviceOk, healthzOk, healthzVersion, doctorOk: false, dbOk: false, stableOk: false, error },
+      summary: { serviceActive: serviceOk, healthzOk, healthzVersion, doctorOk: false, dbChecked: false, dbOk: false, stableOk: false, error },
     };
   }
 
@@ -561,7 +562,7 @@ async function verifyPostRestart(
     return {
       ok: false,
       userVersionAfter: existsSync(dbPath) ? verifyDatabase(dbPath).userVersion : null,
-      summary: { serviceActive: true, healthzOk: true, healthzVersion, doctorOk: false, dbOk: false, stableOk: false, error: doc.error ?? "midna doctor failed" },
+      summary: { serviceActive: true, healthzOk: true, healthzVersion, doctorOk: false, dbChecked: false, dbOk: false, stableOk: false, error: doc.error ?? "midna doctor failed" },
     };
   }
 
@@ -570,7 +571,7 @@ async function verifyPostRestart(
     return {
       ok: false,
       userVersionAfter: dbCheck.userVersion,
-      summary: { serviceActive: true, healthzOk: true, healthzVersion, doctorOk: true, dbOk: false, stableOk: false, error: dbCheck.error ?? "DB sanity check failed" },
+      summary: { serviceActive: true, healthzOk: true, healthzVersion, doctorOk: true, dbChecked: true, dbOk: false, stableOk: false, error: dbCheck.error ?? "DB sanity check failed" },
     };
   }
 
@@ -589,14 +590,14 @@ async function verifyPostRestart(
     return {
       ok: false,
       userVersionAfter: dbCheck.userVersion,
-      summary: { serviceActive: stillActive, healthzOk: stillHealthy.ok, healthzVersion, doctorOk: true, dbOk: true, stableOk: false, error },
+      summary: { serviceActive: stillActive, healthzOk: stillHealthy.ok, healthzVersion, doctorOk: true, dbChecked: true, dbOk: true, stableOk: false, error },
     };
   }
 
   return {
     ok: true,
     userVersionAfter: dbCheck.userVersion,
-    summary: { serviceActive: true, healthzOk: true, healthzVersion, doctorOk: true, dbOk: true, stableOk: true },
+    summary: { serviceActive: true, healthzOk: true, healthzVersion, doctorOk: true, dbChecked: true, dbOk: true, stableOk: true },
   };
 }
 
@@ -759,6 +760,7 @@ export async function selfUpdateApply(opts: SelfUpdateApplyOptions = {}): Promis
           serviceActive: false,
           healthzOk: false,
           doctorOk: false,
+          dbChecked: false,
           dbOk: false,
           stableOk: false,
           error: "failed to restart midna.service",
@@ -799,11 +801,13 @@ export async function selfUpdateApply(opts: SelfUpdateApplyOptions = {}): Promis
         userVersionBefore !== null &&
         health.userVersionAfter !== null &&
         health.userVersionAfter !== userVersionBefore;
-      const shouldRestoreDb = Boolean(backupDbPath && existsSync(backupDbPath) && (schemaChanged || !health.summary.dbOk));
+      const dbFailed = health.summary.dbChecked && !health.summary.dbOk;
+      const shouldRestoreDb = Boolean(backupDbPath && existsSync(backupDbPath) && (schemaChanged || dbFailed));
 
       if (shouldRestoreDb && backupDbPath) {
         log(`stopping service to restore DB backup (user_version ${health.userVersionAfter} -> ${userVersionBefore})…`);
-        await deps.stopService();
+        const stopped = await deps.stopService();
+        if (!stopped) throw new Error("refusing to restore DB backup because stopping midna.service failed");
         restoreDatabase(backupDbPath, dbPath);
         dbRestored = true;
       }
@@ -913,7 +917,10 @@ export async function selfUpdateRollback(opts: SelfUpdateRollbackOptions = {}): 
     let dbRestored = false;
     if (shouldRestoreDb && target.backupDbPath) {
       log(`stopping service to restore DB backup from ${target.id}…`);
-      if (!opts.noRestart) await deps.stopService();
+      if (!opts.noRestart) {
+        const stopped = await deps.stopService();
+        if (!stopped) return { ok: false, status: "failed", manifest: null, error: "refusing to restore DB backup: failed to stop midna.service" };
+      }
       restoreDatabase(target.backupDbPath, dbPath);
       dbRestored = true;
     }

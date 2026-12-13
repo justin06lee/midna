@@ -18,13 +18,15 @@ export const SELF_IMPROVE_CALENDAR_DEFAULT = "*-*-* 03:00:00 Asia/Seoul";
 function systemdEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   // An SSH session or detached shell that didn't go through PAM may lack XDG_RUNTIME_DIR
-  // and DBUS_SESSION_BUS_ADDRESS, and `systemctl --user` can't reach the user manager without them.
+  // and DBUS_SESSION_BUS_ADDRESS; conversely, an agy child process points DBUS_SESSION_BUS_ADDRESS
+  // at its private agy-keyring bus (which has no org.freedesktop.systemd1). Always target the
+  // real user session bus when present so `systemctl --user` works from any shell or job.
   if (platform() === "linux") {
     const uid = userInfo().uid;
     const runtimeDir = `/run/user/${uid}`;
     if (!env.XDG_RUNTIME_DIR && existsSync(runtimeDir)) env.XDG_RUNTIME_DIR = runtimeDir;
     const bus = `${env.XDG_RUNTIME_DIR ?? runtimeDir}/bus`;
-    if (!env.DBUS_SESSION_BUS_ADDRESS && existsSync(bus)) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${bus}`;
+    if (existsSync(bus)) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${bus}`;
   }
   return env;
 }

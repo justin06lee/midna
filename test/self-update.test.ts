@@ -381,6 +381,7 @@ describe("selfUpdateApply & automatic rollback", () => {
     expect(sha256File(bin)).toBe(prevHash);
     expect(res.manifest?.status).toBe("rolled_back");
     expect(res.manifest?.rollbackHealthy).toBe(true);
+    expect(res.manifest?.dbRestored).toBe(false);
     expect(res.manifest?.error).toContain("health endpoint did not return 200 OK");
   });
 
