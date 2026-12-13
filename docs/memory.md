@@ -1,6 +1,6 @@
 # Memory: provenance, one source of truth, and the nightly dream
 
-Status: design note, Dec 6 2026. Built: provenance, the dream over the facts table, the friction review (self-improvement), and on-demand runs. Slice 2 (Claude Code's auto-memory) waits on a look at the host's files.
+Status: design note, Dec 6 2026. Built: provenance, the dream over the facts table, the friction review (self-improvement), on-demand runs, and (Dec 13) memory discipline: the write guard, decay by kind, pins held to a cap. Slice 2 (Claude Code's auto-memory) waits on a look at the host's files.
 
 North star, Justin's words: "you know exactly what I'm saying at all times and we're always super in sync."
 
@@ -35,7 +35,7 @@ What goes wrong:
 - **Graphiti/Zep**: facts carry when they became true and when they stopped, so "was true" and "is true" stay apart.
 - **Claude Code's own `autoDream`**: it consolidates its auto-memory files on its own, but only among those files. It can't see midna's tables.
 
-Taken: status lives in its table, not in memory (Hermes' routing rule); never delete, archive with a reason; pins are never changed automatically, only flagged; deterministic first, a bounded model pass second; revise rather than append; every fact says where it came from and when it was last checked.
+Taken: status lives in its table, not in memory (Hermes' routing rule); never delete, archive with a reason; a pin's wording is never changed automatically, only flagged (since Dec 13 a pin can be *unpinned* in three narrow cases, below); deterministic first, a bounded model pass second; revise rather than append; every fact says where it came from and when it was last checked.
 
 ## Sources of truth
 
@@ -62,30 +62,64 @@ A fact remembered in a chat turn whose evidence is the user counts as verified t
 - medium: verified within 90 days, or recent and unverified
 - low: older and never verified
 
-Ranking keeps text match first and nudges fresh, verified facts up and old unverified ones down. The context shows each unpinned fact's month and whether it was checked (`#12 (preference, Nov, checked)`). Pinned facts, in the byte-stable system prompt, are unchanged.
+Ranking keeps text match first and nudges fresh, verified facts up and old unverified ones down; since Dec 13 the always-on profile (`strongest()`) is ranked by strength times the same freshness. The context shows each unpinned fact's month and whether it was checked (`#12 (preference, Nov, checked)`): at most 25 facts in 2,500 characters, and old unconfirmed `context` stays out unless it was used in the last week (recall still finds it). Facts the dream flagged for the user have their own section, "Memories waiting on the user's word", with the flag and when it was raised. Pinned facts, in the byte-stable system prompt, are at most 20 (pins over the cap from before it are named as left out, not cut mid-line).
 
 ## The dream (slice 1)
 
 A `system` wakeup, `memory dream`, at 02:00 in the user's timezone (and on demand, below). It replaces the 03:30 `memory maintenance` and does its fading too. It runs whatever the brain, Hermes included.
 
 1. **Deterministic, free:**
-   - fade weak facts (as before);
-   - exact and near-duplicate unpinned facts (same words after normalizing, or token overlap ≥ 0.85 within a kind): the newest stays and the rest are archived "duplicate of #N".
-2. **Pick tonight's batch, capped at 40 facts:**
+   - fade weak facts, and unconfirmed ones unused past their kind's TTL (below);
+   - exact and near-duplicate unpinned facts (same words after normalizing, or token overlap ≥ 0.85 within a kind, ≥ 0.9 across kinds): the pinned, else the more important, else the newer stays and the rest are archived "duplicate of #N";
+   - unpin what shouldn't be pinned (below, "Pins").
+2. **Pick tonight's batch, 40 facts (60 with a backlog, below):**
    - facts linked to something now finished (a task done or cancelled, a commitment kept or dropped, a goal closed, a decision reviewed);
    - facts that read like status or a date ("pending", "tomorrow", "until", a date already past) older than two days;
+   - pins not looked at in 30 days, at most 8 a night, the longest unconfirmed first ("pinned, never confirmed: still true?");
    - clusters of similar facts (possible contradictions);
    - then the least recently reviewed, so the whole store is covered over the weeks.
-3. **One model turn** (Claude Sonnet by default; `memory.dreamModel` overrides). It gets the batch, and for each fact its links with their current rows, the open tasks, commitments, goals and the next two weeks of calendar, and the latest messages that mention it. It sees only read-only tools (recall, history_search, tasks_list, notes_search and the like): the mutating ones aren't served to it. It answers in JSON: for each fact `keep`, `verify` (a source confirms it, cited), `revise` (new wording), `merge` (into another fact), `archive` (stale, done, contradicted) or `flag`, each with a reason and the evidence.
+3. **One model turn** (Claude Sonnet by default; `memory.dreamModel` overrides). It gets the batch, and for each fact its links with their current rows, up to two notes on the same thing (two shared words, or the fact names the note), the open tasks, commitments, goals and the next two weeks of calendar, and the latest messages that mention it. It sees only read-only tools (recall, history_search, tasks_list, notes_search and the like): the mutating ones aren't served to it. It answers in JSON: for each fact `keep`, `verify` (a source confirms it, cited), `revise` (new wording), `merge` (into another fact), `archive` (stale, done, contradicted) or `flag`, each with a reason and the evidence.
 4. **Code applies it, with guards:**
    - a pinned fact is never revised or archived, only flagged;
    - every change keeps the old fact (superseded or archived, with the reason);
    - `verify` needs evidence that names a source;
-   - at most 15 archives a night;
+   - at most 15 archives a night (35 with a backlog, 40 past 300 live facts);
    - an unknown id, or an answer that isn't JSON, changes nothing.
 5. **Report** to a `dreams` table: counts, each change and why, cost, and whether anything is worth saying. It is notable when a fact of importance 7 or more changed, a pin was flagged, or there were contradictions. The morning brief reads it only then; `memory_dream_report` gives the latest to midna any time.
 
-**Cost:** one model turn on a capped batch, about $0.10–0.25 a night on Sonnet. If a dream costs more than `memory.dreamMaxUsd` (0.50), the next batch is halved. With every model at its limit, only the deterministic part runs.
+**Cost:** one model turn on a capped batch, about $0.10–0.25 a night on Sonnet (somewhat more on a 60-fact backlog night). If a dream costs more than $0.50, the next batch shrinks in proportion to the overrun (0.6 → 5/6 of it), never below half; it used to halve whatever the overrun. The day's $1.50 for all dreams still bounds it. With every model at its limit, only the deterministic part runs.
+
+**A backlog** (`dreamLimits`): more than 200 live unpinned facts, or 50 or more of which over 60% were never confirmed. Then a night takes 60 facts and may archive 35 (40 past 300 live facts), so a store that grew faster than 15 archives a night can catch up.
+
+## Memory discipline (Dec 13)
+
+Midna's own numbers on Dec 13: 376 live facts, 105 `context` (96 never confirmed), 156 `procedure` (127 never confirmed), 45 pinned so the system prompt cut 37 of them off at 3,500 characters; nightly dreams looked at 20–40 facts and changed 0–2. Memory grew faster than it was checked. Five changes:
+
+**1. The write guard** (`Memory.screen`, the `remember` tool). Before anything is stored:
+- a `context` fact that reads like status or a date (`readsLikeStatus`, the dream's own test, now in `similar.ts`) is refused, pointing to tasks, commitments, the calendar and notes. `durable=true` stores it anyway, for a standing arrangement rather than progress. Other kinds aren't checked: "Birthday is Mar 3" is identity;
+- a live fact that says it word for word is confirmed instead (verified if the user said it, their quote added, the new links added), and the tool answers "already remembered as #N";
+- a live fact of any kind with ≥ 80% the same words is a refusal naming it, to `memory_revise` or `memory_verify` / `memory_said`; `distinct=true` stores it anyway.
+The dream's own memory fixes and `memory_revise` go round the guard.
+
+**2. Decay by kind.** The half-life by importance is multiplied by the kind's:
+
+| identity | relationship, preference | pattern | procedure | world | context |
+|---|---|---|---|---|---|
+| ×2 | ×1.5 | ×1 | ×0.75 | ×0.5 | ×0.25 |
+
+Importance 7 `context` halves in about three weeks and fades out in about three months unless used; it used to take over a year.
+- **Unconfirmed and unused:** a fact never confirmed, never said by the user (`fact_evidence`), and not recalled within its kind's TTL is archived "unconfirmed and unused for N days", whatever its strength: context 30 days, world 60, procedure 90, pattern 120, preference and relationship 180, identity 365.
+- **Alive:** a link to an active life, years or year goal keeps only lasting kinds (identity, preference, relationship, pattern) alive. Context tied to "get fit this year" fades like any other context. Quarter, month and week goals, open tasks and commitments, people and open decisions still hold any kind.
+
+**3. Pins.** At most 20, never `context` (`Memory.assertPinnable`, from `remember` and `memory_pin`). A pinned fact revised keeps its pin outside the cap. Each dream then unpins, at most 15 a night:
+- a pinned `context` fact;
+- a pin the dream flagged that nobody answered in 14 days (`facts.flagged_at`, the migration to user_version 27; a flag standing at the upgrade starts its grace then);
+- while over the cap, the stale pins (not confirmed in 90 days), least important first, until the cap holds.
+Unpinning changes nothing else: the fact stays live, fades like any other from then on, the report lists it ("unpinned #N … memory_pin puts it back"), and the change is in the dream's record. A pin confirmed by the user is never unpinned for being over the cap.
+
+**4. Throughput.** The backlog limits, the proportional shrink, stale pins in the batch, notes in the packet, and cross-kind duplicates, as above.
+
+**5. The profile.** Fewer, surer facts, ranked with freshness, and the flagged ones in their own section, as above.
 
 ## Friction: the self-improvement loop
 
