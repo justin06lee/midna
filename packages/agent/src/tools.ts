@@ -38,6 +38,8 @@ export interface ToolContext {
   syncAlarms?: () => Promise<{ sent: number; errors: string[] }>;
   /** Look up what's around a point (Kakao's Local API in Korea); without it, places_nearby says how to set it up. */
   nearby?: NearbySearch;
+  /** Host self-update & self-improve status + paths, so midna can inspect or trigger safe self-updates without ad-hoc scripts. */
+  selfUpdate?: { status(): unknown; binaryPath: string; repoDir: string };
   /** Serve only these tools (the nightly dream's read-only set); every tool when left out. */
   only?: ReadonlySet<string>;
 }
@@ -968,7 +970,7 @@ export function createToolServer(ctx: ToolContext): McpServer {
   // ── your own schedule ────────────────────────────────────────────────
   tool(
     "schedule_wakeup",
-    "Schedule your own future. kind 'followup' (default) wakes you to think and act — write the reason so it makes sense to you cold. kind 'reminder' sends the reason to the user verbatim at that time without waking you. Give `when` for once, or `cron` (5-field, user's timezone) to recur.",
+    "Schedule your own future — ONLY when the work genuinely cannot happen right now: (1) it physically needs a computer or browser the user is actively using, (2) it is genuinely time-bound (a reminder, ritual, or future deadline), or (3) you are waiting on a real external reply or event that won't notify you itself. Act immediately by default: do actionable tasks right now, or launch job_start right away for work over a minute — never defer an actionable task to 'do later' just to schedule a wakeup. kind 'followup' (default) wakes you to think and act — write the reason so it makes sense to you cold. kind 'reminder' sends the reason to the user verbatim at that time without waking you. Give `when` for once, or `cron` (5-field, user's timezone) to recur.",
     { reason: z.string(), when: when.optional(), cron: z.string().optional(), kind: z.enum(["followup", "reminder"]).optional() },
     (a) => {
       if (!a.when && !a.cron) throw new Error("give `when` or `cron`");
@@ -1051,6 +1053,46 @@ export function createToolServer(ctx: ToolContext): McpServer {
       const j = jobs.stop(id);
       return `stopped job #${j.id} (${j.label}) after ${took((j.ended_at ?? Date.now()) - j.started_at)}`;
     });
+  }
+
+  // ── self-update & autonomous self-improvement ────────────────────────
+  if (ctx.selfUpdate) {
+    const su = ctx.selfUpdate;
+    const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+    tool(
+      "self_update_status",
+      "Inspect midna's self-update and self-improvement state: current build SHA, last update outcome, rollback availability, circuit breaker state, open filed friction items, and overnight timer status.",
+      {},
+      () => su.status(),
+    );
+    if (ctx.jobs) {
+      const jobs = ctx.jobs;
+      tool(
+        "self_improve_start",
+        "Start a safe, isolated self-improvement run (`midna self-improve`) as a detached job that survives midna.service restarts: creates a git worktree, fixes filed friction item(s) or an explicit goal with tests, runs `bun run check` + `bun run build`, merges cleanly, and deploys via atomic `midna self-update apply` (WAL-safe DB backup, idle-wait, atomic swap, health verification, and automatic rollback on failure). Use this instead of ad-hoc self-update scripts. Never pushes to remote git.",
+        {
+          goal: z.string().min(5).max(1000).optional().describe("Explicit fix/improvement goal (if omitted, picks the highest-priority open filed friction item)"),
+          friction_id: id.optional().describe("Specific filed friction record id to address"),
+          dry_run: z.boolean().optional().describe("Check scope guard and eligible items without editing or deploying"),
+          when_done: z.string().optional().describe("What to do when the self-improve job finishes and wakes you"),
+        },
+        async (a) => {
+          const argv = [shq(su.binaryPath), "self-improve", "run", "--dir", shq(su.repoDir), "--json"];
+          if (a.goal) argv.push("--goal", shq(a.goal));
+          if (a.friction_id !== undefined) argv.push("--friction", String(a.friction_id));
+          if (a.dry_run) argv.push("--dry-run");
+          const label = a.goal ? `self-improve: ${a.goal.slice(0, 60)}` : a.friction_id ? `self-improve friction #${a.friction_id}` : "self-improve (filed friction)";
+          const j = await jobs.start({
+            label,
+            command: argv.join(" "),
+            cwd: su.repoDir,
+            whenDone: a.when_done ?? "Report the self-improve / self-update outcome (deployed SHA, rolled back, or skipped) if worth telling the user.",
+            episodeId: ctx.episodeId,
+          });
+          return `started job #${j.id} (${j.label}); log: ${j.log_path}. It runs detached so it survives midna.service restarts and wakes you when done.`;
+        },
+      );
+    }
   }
 
   // ── reaching the user ────────────────────────────────────────────────

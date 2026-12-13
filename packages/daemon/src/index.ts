@@ -4,8 +4,80 @@ export { HandsHub, decide, summarize, loadHandsKey, type Approver, type Approval
 export { Approvals, answerIn } from "./approvals.ts";
 export { JobRunner, processStart, JOB_TIMEOUT_DEFAULT, JOB_TIMEOUT_MAX, type JobRunnerOptions } from "./jobs.ts";
 export { midnaHome, paths, ensureHome, loadConfig, saveConfig, writePrivate, type DaemonConfig, type BridgeConfig } from "./config.ts";
-export { installService, uninstallService, restartService, serviceInstalled } from "./service.ts";
-export { VERSION } from "./version.ts";
+export {
+  installService,
+  uninstallService,
+  restartService,
+  stopService,
+  serviceInstalled,
+  serviceActive,
+  serviceState,
+  installSelfImproveTimer,
+  uninstallSelfImproveTimer,
+  selfImproveTimerStatus,
+  SELF_IMPROVE_SERVICE,
+  SELF_IMPROVE_TIMER,
+  SELF_IMPROVE_CALENDAR_DEFAULT,
+} from "./service.ts";
+export { VERSION, GIT_SHA, BUILD_TIME } from "./version.ts";
+export {
+  DEFAULT_KEEP_BACKUPS,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_IDLE_POLL_MS,
+  DEFAULT_HEALTH_TIMEOUT_MS,
+  DEFAULT_HEALTH_POLL_MS,
+  DEFAULT_STABILITY_MS,
+  LockHeldError,
+  acquireLock,
+  sha256File,
+  atomicSwapBinary,
+  readUserVersion,
+  verifyDatabase,
+  backupDatabase,
+  restoreDatabase,
+  updatesDir,
+  defaultBinaryPath,
+  resolveRepoDir,
+  listUpdateHistory,
+  pruneUpdateBackups,
+  defaultRunCommand,
+  selfUpdateApply,
+  selfUpdateRollback,
+  getSelfUpdateStatus,
+  type LockHandle,
+  type HealthCheckSummary,
+  type UpdateManifest,
+  type CommandResult,
+  type SelfUpdateDeps,
+  type SelfUpdateApplyOptions,
+  type SelfUpdateRollbackOptions,
+  type SelfUpdateResult,
+  type SelfUpdateStatus,
+} from "./self-update.ts";
+export {
+  CIRCUIT_BREAKER_LIMIT,
+  evaluateScope,
+  selfImproveDir,
+  worktreesRoot,
+  readBreakerState,
+  recordBreakerSuccess,
+  recordBreakerFailure,
+  resetBreaker,
+  listSelfImproveHistory,
+  selectCodingHarness,
+  buildSelfImprovePrompt,
+  runSelfImprove,
+  getSelfImproveStatus,
+  type CircuitBreakerState,
+  type SelfImproveRunRecord,
+  type CodingProvider,
+  type ScopeVerdict,
+  type HarnessSelection,
+  type SelfImproveDeps,
+  type SelfImproveOptions,
+  type SelfImproveResult,
+  type SelfImproveStatus,
+} from "./self-improve.ts";
 export { Vault, VaultError, vaultSettings, findBw, findByTitle, type VaultSettings, type VaultConfig } from "./vault.ts";
 export { hostSettings, updateHostSettings } from "./host.ts";
 export { installedBrains, checkModel, checkBrainLive, accountEmails, type BrainCheck } from "@midna/agent";

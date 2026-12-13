@@ -11,18 +11,35 @@ import { paths } from "./config.ts";
 
 const LABEL = "sh.midna.daemon";
 const UNIT = "midna.service";
+export const SELF_IMPROVE_SERVICE = "midna-self-improve.service";
+export const SELF_IMPROVE_TIMER = "midna-self-improve.timer";
+export const SELF_IMPROVE_CALENDAR_DEFAULT = "*-*-* 03:00:00 Asia/Seoul";
+
+function systemdEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  // An SSH session or detached shell that didn't go through PAM may lack XDG_RUNTIME_DIR
+  // and DBUS_SESSION_BUS_ADDRESS, and `systemctl --user` can't reach the user manager without them.
+  if (platform() === "linux") {
+    const uid = userInfo().uid;
+    const runtimeDir = `/run/user/${uid}`;
+    if (!env.XDG_RUNTIME_DIR && existsSync(runtimeDir)) env.XDG_RUNTIME_DIR = runtimeDir;
+    const bus = `${env.XDG_RUNTIME_DIR ?? runtimeDir}/bus`;
+    if (!env.DBUS_SESSION_BUS_ADDRESS && existsSync(bus)) env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${bus}`;
+  }
+  return env;
+}
 
 function run(cmd: string[]): { ok: boolean; out: string } {
-  const env = { ...process.env };
-  // An SSH session that didn't go through PAM has no XDG_RUNTIME_DIR, and
-  // `systemctl --user` can't find the user's manager without it.
-  if (platform() === "linux" && !env.XDG_RUNTIME_DIR && existsSync(`/run/user/${userInfo().uid}`)) env.XDG_RUNTIME_DIR = `/run/user/${userInfo().uid}`;
-  const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", env });
+  const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", env: systemdEnv() });
   return { ok: r.exitCode === 0, out: (r.stdout.toString() + r.stderr.toString()).trim() };
 }
 
-function unitPath(): string {
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", UNIT);
+function systemdUserDir(): string {
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user");
+}
+
+function unitPath(name = UNIT): string {
+  return join(systemdUserDir(), name);
 }
 
 function plistPath(): string {
@@ -30,6 +47,7 @@ function plistPath(): string {
 }
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const quoteSystemd = (a: string) => (/[\s"\\]/.test(a) ? `"${a.replace(/(["\\])/g, "\\$1")}"` : a);
 
 /**
  * Install and start the service. `command` is how to launch `midna serve`;
@@ -69,15 +87,14 @@ export function installService(command: string[], env: Record<string, string> = 
     return notes;
   }
 
-  const quote = (a: string) => (/[\s"\\]/.test(a) ? `"${a.replace(/(["\\])/g, "\\$1")}"` : a);
   const unit = `[Unit]
 Description=midna — personal assistant
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=${command.map(quote).join(" ")}
-${Object.entries(allEnv).map(([k, v]) => `Environment=${quote(`${k}=${v}`)}`).join("\n")}
+ExecStart=${command.map(quoteSystemd).join(" ")}
+${Object.entries(allEnv).map(([k, v]) => `Environment=${quoteSystemd(`${k}=${v}`)}`).join("\n")}
 Restart=always
 RestartSec=3
 
@@ -116,6 +133,124 @@ export function restartService(): boolean {
   return run(["systemctl", "--user", "restart", UNIT]).ok;
 }
 
+export function stopService(): boolean {
+  if (platform() === "darwin") return run(["launchctl", "bootout", `gui/${userInfo().uid}/${LABEL}`]).ok;
+  return run(["systemctl", "--user", "stop", UNIT]).ok;
+}
+
 export function serviceInstalled(): boolean {
   return existsSync(platform() === "darwin" ? plistPath() : unitPath());
+}
+
+export function serviceActive(): boolean {
+  if (platform() === "darwin") {
+    const r = run(["launchctl", "print", `gui/${userInfo().uid}/${LABEL}`]);
+    return r.ok && /state\s*=\s*running/i.test(r.out);
+  }
+  return run(["systemctl", "--user", "is-active", "--quiet", UNIT]).ok;
+}
+
+export function serviceState(): { installed: boolean; active: boolean; state: string; pid: number | null } {
+  const installed = serviceInstalled();
+  if (platform() === "darwin") {
+    const r = run(["launchctl", "print", `gui/${userInfo().uid}/${LABEL}`]);
+    const active = r.ok && /state\s*=\s*running/i.test(r.out);
+    const pidMatch = /\bpid\s*=\s*(\d+)/i.exec(r.out);
+    return { installed, active, state: active ? "active" : installed ? "inactive" : "not-installed", pid: pidMatch ? Number(pidMatch[1]) : null };
+  }
+  const stateRes = run(["systemctl", "--user", "is-active", UNIT]);
+  const state = stateRes.out.split("\n")[0]?.trim() || (installed ? "inactive" : "not-installed");
+  const active = stateRes.ok && state === "active";
+  const pidRes = run(["systemctl", "--user", "show", "-p", "MainPID", "--value", UNIT]);
+  const pidNum = Number(pidRes.out.trim());
+  return { installed, active, state, pid: Number.isInteger(pidNum) && pidNum > 1 ? pidNum : null };
+}
+
+/**
+ * Install and enable the quiet overnight systemd user timer for `midna self-improve`.
+ * Runs once nightly (03:00 Asia/Seoul by default, an hour after the 02:00 memory dream),
+ * Persistent=false so a reboot never triggers a surprise midday run.
+ */
+export function installSelfImproveTimer(
+  command: string[],
+  opts: { onCalendar?: string; env?: Record<string, string>; repoDir?: string } = {},
+): string[] {
+  if (platform() !== "linux") throw new Error("systemd user timers are supported on Linux hosts");
+  const calendar = opts.onCalendar ?? SELF_IMPROVE_CALENDAR_DEFAULT;
+  const allEnv: Record<string, string> = {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    ...(opts.repoDir ? { MIDNA_REPO_DIR: opts.repoDir } : {}),
+    ...(opts.env ?? {}),
+  };
+  const serviceFile = unitPath(SELF_IMPROVE_SERVICE);
+  const timerFile = unitPath(SELF_IMPROVE_TIMER);
+  mkdirSync(systemdUserDir(), { recursive: true });
+
+  const service = `[Unit]
+Description=midna — autonomous overnight self-improvement
+After=network-online.target midna.service
+
+[Service]
+Type=oneshot
+ExecStart=${command.map(quoteSystemd).join(" ")}
+${Object.entries(allEnv).map(([k, v]) => `Environment=${quoteSystemd(`${k}=${v}`)}`).join("\n")}
+Nice=10
+`;
+  const timer = `[Unit]
+Description=midna — quiet overnight self-improvement timer
+
+[Timer]
+OnCalendar=${calendar}
+RandomizedDelaySec=5min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+`;
+  writeFileSync(serviceFile, service);
+  writeFileSync(timerFile, timer);
+  for (const cmd of [
+    ["systemctl", "--user", "daemon-reload"],
+    ["systemctl", "--user", "enable", "--now", SELF_IMPROVE_TIMER],
+  ]) {
+    const r = run(cmd);
+    if (!r.ok) throw new Error(`${cmd.join(" ")} failed: ${r.out}`);
+  }
+  return [
+    `systemd service installed: ${serviceFile}`,
+    `systemd timer installed and enabled: ${timerFile} (${calendar})`,
+    `logs: journalctl --user -u ${SELF_IMPROVE_SERVICE} -n 100`,
+  ];
+}
+
+export function uninstallSelfImproveTimer(): string[] {
+  if (platform() !== "linux") return ["systemd user timers are only installed on Linux"];
+  run(["systemctl", "--user", "disable", "--now", SELF_IMPROVE_TIMER]);
+  const serviceFile = unitPath(SELF_IMPROVE_SERVICE);
+  const timerFile = unitPath(SELF_IMPROVE_TIMER);
+  rmSync(timerFile, { force: true });
+  rmSync(serviceFile, { force: true });
+  run(["systemctl", "--user", "daemon-reload"]);
+  return [`removed ${timerFile}`, `removed ${serviceFile}`];
+}
+
+export function selfImproveTimerStatus(): {
+  installed: boolean;
+  enabled: boolean;
+  active: boolean;
+  nextElapse: string | null;
+  unitPath: string;
+  timerPath: string;
+} {
+  const serviceFile = unitPath(SELF_IMPROVE_SERVICE);
+  const timerFile = unitPath(SELF_IMPROVE_TIMER);
+  const installed = existsSync(timerFile) && existsSync(serviceFile);
+  if (platform() !== "linux" || !installed) {
+    return { installed, enabled: false, active: false, nextElapse: null, unitPath: serviceFile, timerPath: timerFile };
+  }
+  const enabled = run(["systemctl", "--user", "is-enabled", "--quiet", SELF_IMPROVE_TIMER]).ok;
+  const active = run(["systemctl", "--user", "is-active", "--quiet", SELF_IMPROVE_TIMER]).ok;
+  const next = run(["systemctl", "--user", "show", "-p", "NextElapseUSecRealtime", "--value", SELF_IMPROVE_TIMER]);
+  const nextElapse = next.ok && next.out && next.out !== "n/a" ? next.out.trim() : null;
+  return { installed, enabled, active, nextElapse, unitPath: serviceFile, timerPath: timerFile };
 }

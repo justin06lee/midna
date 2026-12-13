@@ -7,21 +7,37 @@ import { openSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { DEFAULT_PORT, MidnaClient, MidnaError, serveCommand, type Account, type HttpsFound, type OutboxItem, type SpendDay, type SpendKind, type Status } from "@midna/protocol";
 import {
+  BUILD_TIME,
+  GIT_SHA,
+  SELF_IMPROVE_CALENDAR_DEFAULT,
   VERSION,
   accountEmails,
   checkBrainLive,
   checkModel,
+  defaultBinaryPath,
   ensureHome,
+  getSelfImproveStatus,
+  getSelfUpdateStatus,
   hostSettings,
+  installSelfImproveTimer,
   installService,
   installedBrains,
+  listSelfImproveHistory,
+  listUpdateHistory,
   loadConfig,
   midnaHome,
   paths,
+  resetBreaker,
+  resolveRepoDir,
   restartService,
+  runSelfImprove,
   saveConfig,
+  selfImproveTimerStatus,
+  selfUpdateApply,
+  selfUpdateRollback,
   serviceInstalled,
   startDaemon,
+  uninstallSelfImproveTimer,
   uninstallService,
   updateHostSettings,
   writePrivate,
@@ -59,8 +75,12 @@ const HELP = `midna ${VERSION} — a proactive personal assistant
                                   writer); re-runnable
     --keep-model                  leave the brain setting alone
   midna service install|uninstall|restart
+  midna self-update [status|apply|rollback|history]
+                                  atomic build, WAL-safe backup, idle-wait swap, healthcheck & auto-rollback
+  midna self-improve [run|status|history|reset-breaker|timer]
+                                  autonomous friction-to-fix runner in an isolated worktree (never pushes)
 
-  --json on status, pair, version, doctor, devices, setup, hermes setup and host install prints machine-readable output.
+  --json on status, pair, version, doctor, devices, setup, hermes setup, host install, self-update and self-improve prints machine-readable output.
   On event, --json names the event's JSON (a file, or - for stdin), and the receipt prints as JSON.
 `;
 
@@ -442,6 +462,193 @@ async function sendEvent(): Promise<void> {
   console.log(`midna hears it ${r.dueAt <= Date.now() + 1_000 ? "now" : `at ${new Date(r.dueAt).toLocaleTimeString()}`}`);
 }
 
+/** `midna self-update [status|apply|rollback|history]`. */
+async function selfUpdateCmd(rest: string[]): Promise<void> {
+  const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "status";
+  const bin = flag("--bin") ?? defaultBinaryPath();
+  const log = (line: string) => (json ? console.error(line) : console.log(`  ${line}`));
+  const numFlag = (name: string): number | undefined => {
+    const v = flag(name);
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) die(`${name} must be a non-negative number`);
+    return n;
+  };
+
+  if (sub === "status") {
+    const s = getSelfUpdateStatus({ binaryPath: bin });
+    if (json) return out(s);
+    console.log(`midna ${s.version} (${s.gitSha})`);
+    console.log(`  binary    ${s.binaryPath} (${s.installedBinary.exists ? `${s.installedBinary.version ?? "?"} · ${s.installedBinary.sha ?? "unknown"}` : "missing"})`);
+    console.log(`  service   ${s.service.state}${s.service.pid ? ` (pid ${s.service.pid})` : ""}`);
+    if (s.lastUpdate) {
+      const m = s.lastUpdate;
+      console.log(`  last      ${m.id} · ${m.kind} · ${m.status}${m.toSha ? ` (${m.fromSha?.slice(0, 8) ?? "?"} → ${m.toSha.slice(0, 8)})` : ""}${m.error ? ` — ${m.error}` : ""}`);
+    } else {
+      console.log(`  last      none`);
+    }
+    console.log(`  rollback  ${s.rollbackAvailable ? `available (${s.latestRollbackId}; ${s.backupCount} backup(s))` : "none"}`);
+    return;
+  }
+
+  if (sub === "history") {
+    const limit = numFlag("--limit") ?? 20;
+    const rows = listUpdateHistory(midnaHome(), limit);
+    if (json) return out(rows);
+    if (!rows.length) return console.log("no self-update history yet.");
+    for (const m of rows) {
+      const dur = m.endedAt ? `${Math.max(1, Math.round((m.endedAt - m.startedAt) / 1000))}s` : "…";
+      const sha = `${m.fromSha?.slice(0, 8) ?? "--------"} → ${m.toSha?.slice(0, 8) ?? "--------"}`;
+      console.log(`${m.id}  ${m.kind.padEnd(8)}  ${m.status.padEnd(11)}  ${sha}  ${dur.padStart(5)}${m.reason ? `  [${m.reason}]` : ""}${m.error ? `  — ${m.error}` : ""}`);
+    }
+    return;
+  }
+
+  if (sub === "apply") {
+    const idleSec = numFlag("--idle-timeout");
+    const healthSec = numFlag("--health-window");
+    const keep = numFlag("--keep");
+    const r = await selfUpdateApply({
+      repoDir: flag("--dir"),
+      binaryPath: bin,
+      force: args.includes("--force"),
+      allowDirty: args.includes("--allow-dirty"),
+      skipCheck: args.includes("--skip-check"),
+      noRestart: args.includes("--no-restart"),
+      ...(idleSec !== undefined ? { idleTimeoutMs: idleSec * 1000 } : {}),
+      ...(healthSec !== undefined ? { healthTimeoutMs: healthSec * 1000 } : {}),
+      ...(keep !== undefined ? { keepBackups: keep } : {}),
+      ...(flag("--reason") ? { reason: flag("--reason")! } : {}),
+      log,
+    });
+    if (json) out(r);
+    else if (r.ok) console.log(`self-update applied: ${r.manifest?.id} (${r.manifest?.toSha?.slice(0, 12)})`);
+    else console.error(`self-update ${r.status}: ${r.error ?? "failed"}`);
+    if (!r.ok) process.exit(1);
+    return;
+  }
+
+  if (sub === "rollback") {
+    const targetId = rest[1] && !rest[1].startsWith("--") ? rest[1] : undefined;
+    const r = await selfUpdateRollback({
+      binaryPath: bin,
+      backupId: targetId,
+      restoreDb: args.includes("--restore-db"),
+      force: args.includes("--force"),
+      noRestart: args.includes("--no-restart"),
+      log,
+    });
+    if (json) out(r);
+    else if (r.ok) console.log(`rolled back to backup ${r.manifest?.sourceBackupId}${r.manifest?.dbRestored ? " (database restored)" : ""}`);
+    else console.error(`rollback failed: ${r.error ?? "unknown error"}`);
+    if (!r.ok) process.exit(1);
+    return;
+  }
+
+  die("usage: midna self-update [status|apply|rollback [<id>]|history] [--dir <path>] [--force] [--json]");
+}
+
+/** `midna self-improve [run|status|history|reset-breaker|timer]`. */
+async function selfImproveCmd(rest: string[]): Promise<void> {
+  const sub = rest[0] && !rest[0].startsWith("--") ? rest[0] : "run";
+  const log = (line: string) => (json ? console.error(line) : console.log(`  ${line}`));
+  const numFlag = (name: string): number | undefined => {
+    const v = flag(name);
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1) die(`${name} must be a positive integer`);
+    return n;
+  };
+
+  if (sub === "status") {
+    const s = getSelfImproveStatus();
+    const timer = selfImproveTimerStatus();
+    if (json) return out({ ...s, timer });
+    const b = s.breaker;
+    console.log(`circuit breaker: ${b.tripped ? "TRIPPED" : "ok"} (${b.consecutiveFailures}/${b.limit} consecutive failures)`);
+    if (b.lastError) console.log(`  last error:    ${b.lastError}`);
+    console.log(`overnight timer: ${timer.installed ? `${timer.active ? "active" : "inactive"}${timer.enabled ? ", enabled" : ""}${timer.nextElapse ? ` · next ${timer.nextElapse}` : ""}` : "not installed"}`);
+    console.log(`open friction:   ${s.openFriction.length} filed`);
+    for (const f of s.openFriction) {
+      console.log(`  - #${f.id} [${f.kind}] ${f.eligible ? "eligible" : `skip (${f.skipReason})`}${f.recurred ? ` (${f.recurred}×)` : ""}: ${f.what.slice(0, 100)}`);
+    }
+    return;
+  }
+
+  if (sub === "history") {
+    const limit = numFlag("--limit") ?? 20;
+    const rows = listSelfImproveHistory(midnaHome(), limit);
+    if (json) return out(rows);
+    if (!rows.length) return console.log("no self-improve runs yet.");
+    for (const r of rows) {
+      const dur = `${Math.max(1, Math.round((r.endedAt - r.startedAt) / 1000))}s`;
+      const target = r.mode === "goal" ? `goal: ${r.goal?.slice(0, 60)}` : `friction: ${r.frictionIds.map((i) => `#${i}`).join(",") || "none"}`;
+      console.log(`${r.id}  ${r.status.padEnd(9)}  ${dur.padStart(5)}  ${r.commitSha?.slice(0, 8) ?? "--------"}  ${target}${r.error ? `  — ${r.error.slice(0, 100)}` : ""}`);
+    }
+    return;
+  }
+
+  if (sub === "reset-breaker") {
+    const state = resetBreaker();
+    if (json) return out(state);
+    console.log(`circuit breaker reset (${state.consecutiveFailures}/${state.limit} failures).`);
+    return;
+  }
+
+  if (sub === "timer") {
+    const action = rest[1] && !rest[1].startsWith("--") ? rest[1] : "status";
+    if (action === "install") {
+      const repoDir = resolveRepoDir(flag("--dir"));
+      const notes = installSelfImproveTimer([...selfCommand(), "self-improve", "run", "--dir", repoDir], {
+        onCalendar: flag("--calendar") ?? SELF_IMPROVE_CALENDAR_DEFAULT,
+        env: { PATH: loginPath() },
+        repoDir,
+      });
+      if (json) return out({ ok: true, notes, status: selfImproveTimerStatus() });
+      for (const n of notes) console.log(n);
+      return;
+    }
+    if (action === "uninstall") {
+      const notes = uninstallSelfImproveTimer();
+      if (json) return out({ ok: true, notes });
+      for (const n of notes) console.log(n);
+      return;
+    }
+    if (action === "status") {
+      const st = selfImproveTimerStatus();
+      if (json) return out(st);
+      console.log(st.installed ? `installed (${st.active ? "active" : "inactive"}, ${st.enabled ? "enabled" : "disabled"})${st.nextElapse ? ` · next ${st.nextElapse}` : ""}` : "not installed");
+      return;
+    }
+    die("usage: midna self-improve timer [install|uninstall|status] [--calendar <expr>] [--dir <path>]");
+  }
+
+  if (sub === "run") {
+    const r = await runSelfImprove({
+      repoDir: flag("--dir"),
+      binaryPath: flag("--bin"),
+      goal: flag("--goal"),
+      frictionId: numFlag("--friction"),
+      maxItems: numFlag("--max-items"),
+      model: flag("--model"),
+      dryRun: args.includes("--dry-run"),
+      noDeploy: args.includes("--no-deploy"),
+      force: args.includes("--force"),
+      ignoreBreaker: args.includes("--ignore-breaker"),
+      ignoreCaps: args.includes("--ignore-caps"),
+      log,
+    });
+    if (json) out(r);
+    else if (r.status === "succeeded") console.log(`self-improve succeeded (${r.run?.commitSha?.slice(0, 12)}): ${r.run?.summary}`);
+    else if (r.status === "skipped") console.log(`self-improve skipped: ${r.reason ?? r.error ?? "nothing to do"}`);
+    else console.error(`self-improve failed: ${r.error ?? "unknown error"} (breaker ${r.breaker.consecutiveFailures}/${r.breaker.limit}${r.breaker.tripped ? " TRIPPED" : ""})`);
+    if (!r.ok) process.exit(1);
+    return;
+  }
+
+  die("usage: midna self-improve [run|status|history|reset-breaker|timer] [--goal <text>] [--friction <id>] [--dry-run] [--json]");
+}
+
 async function main(): Promise<void> {
   const [cmd, ...rest] = args;
   switch (cmd) {
@@ -476,7 +683,7 @@ async function main(): Promise<void> {
     }
     case "version":
     case "--version":
-      if (json) return out({ version: VERSION, platform: `${platform()}-${arch()}`, configured: existsSync(paths().db) });
+      if (json) return out({ version: VERSION, sha: GIT_SHA, buildTime: BUILD_TIME, platform: `${platform()}-${arch()}`, configured: existsSync(paths().db) });
       return console.log(VERSION);
     case "doctor": {
       const live = flag("--live");
@@ -587,6 +794,10 @@ async function main(): Promise<void> {
       if (rest[0] === "status" || !rest[0]) return console.log(serviceInstalled() ? "installed" : "not installed");
       return die("usage: midna service install|uninstall|restart|status");
     }
+    case "self-update":
+      return selfUpdateCmd(rest);
+    case "self-improve":
+      return selfImproveCmd(rest);
     case undefined:
     case "help":
     case "--help":

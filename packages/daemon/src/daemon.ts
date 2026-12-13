@@ -13,6 +13,9 @@ import { HandsHub } from "./hands.ts";
 import { ImsgBridge, loadImsg } from "./imsg.ts";
 import { JobRunner } from "./jobs.ts";
 import { createApp } from "./server.ts";
+import { defaultBinaryPath, getSelfUpdateStatus, resolveRepoDir } from "./self-update.ts";
+import { getSelfImproveStatus } from "./self-improve.ts";
+import { selfImproveTimerStatus } from "./service.ts";
 import { tailnetHttps } from "./tailnet.ts";
 import { Vault, vaultSettings, type VaultSettings } from "./vault.ts";
 import { VERSION } from "./version.ts";
@@ -212,6 +215,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     mcpToken,
     ledger,
     ...(kakaoKey ? { nearby: kakaoSearch(kakaoKey) } : {}),
+    selfUpdate: {
+      binaryPath: defaultBinaryPath(),
+      repoDir: resolveRepoDir(),
+      status: () => ({
+        update: getSelfUpdateStatus({ home }),
+        improve: getSelfImproveStatus(home),
+        timer: selfImproveTimerStatus(),
+      }),
+    },
     https: opts.https !== undefined ? async () => opts.https ?? null : tailnetHttps(port),
     vault: vault ?? ("missing" in found ? found.missing : "there's no vault here"),
     reloadBridges: () => bridges.sync(loadConfig(home).bridges),

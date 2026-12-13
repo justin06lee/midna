@@ -95,6 +95,8 @@ export interface ServerDeps {
   https?: () => Promise<string | null>;
   /** Place search around a point (Kakao's Local API), when config.json has its key. */
   nearby?: NearbySearch;
+  /** Host self-update & self-improve handle for midna's tools. */
+  selfUpdate?: { status(): unknown; binaryPath: string; repoDir: string };
 }
 
 type Env = { Variables: { device: Device } };
@@ -193,7 +195,7 @@ export function createApp(deps: ServerDeps): Hono<Env> {
     // The dream's model reads only: its answer comes back as text, applied under core's guards.
     const limit = assistant.toolsFor(episodeId);
     const only = limit ? { only: limit } : {};
-    return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, ...only, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), ...(deps.nearby ? { nearby: deps.nearby } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
+    return handleMcp(c.req.raw, { store, episodeId, episodeKind: episode.kind, conversationId: episode.conversation_id ?? MAIN, ...only, hands: deps.hands, ...(deps.jobs ? { jobs: deps.jobs } : {}), ...(deps.push ? { askLocation: () => deps.push!.requestLocation(), syncAlarms: () => deps.push!.syncAlarms(store.alarms.list()), syncFocus: () => deps.push!.syncFocus(store.focus.rules()) } : {}), ...(deps.permissions ? { permissions: deps.permissions } : {}), ...(deps.nearby ? { nearby: deps.nearby } : {}), ...(deps.selfUpdate ? { selfUpdate: deps.selfUpdate } : {}), signal: c.req.raw.signal, workspace: deps.workspace });
   });
 
   // ── everything else needs a paired device ────────────────────────────

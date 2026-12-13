@@ -112,6 +112,13 @@ export class Friction {
     this.db.query("UPDATE friction SET status = $status WHERE id = $id").run({ id, status });
   }
 
+  /** Record the outcome of an item (e.g. marking a filed item done with its commit hash and summary). */
+  resolve(id: number, r: { status: FrictionRecord["status"]; applied: string }): FrictionRecord | null {
+    return this.db
+      .query("UPDATE friction SET status = $status, applied = $applied WHERE id = $id RETURNING *")
+      .get({ id, status: r.status, applied: r.applied }) as FrictionRecord | null;
+  }
+
   /** The newest entries, for the dream to tell a repeat from something new. */
   recent(limit = 30): FrictionRecord[] {
     return this.db.query("SELECT * FROM friction ORDER BY id DESC LIMIT $n").all({ n: limit }) as FrictionRecord[];
